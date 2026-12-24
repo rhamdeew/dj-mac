@@ -19,6 +19,9 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case clearHotCue(DeckID, Int)
     /// Starts a loop on the nearest beat, or ends the current one.
     case toggleLoop(DeckID)
+    /// Marks the start of a loop on the nearest beat; `loopOut` marks its end and starts it.
+    case loopIn(DeckID)
+    case loopOut(DeckID)
     /// Loop length in beats. Also resizes a running loop.
     case setLoopBeats(DeckID, Double)
     /// Shifts the track by some seconds through a brief speed change, to line up beats.
@@ -44,6 +47,8 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case setEffect(DeckID, Effect, Bool)
     /// 0...1. Strength of all effects on the deck.
     case setEffectAmount(DeckID, Double)
+    /// 0...1. Does not affect the headphones.
+    case setMainVolume(Double)
     /// Hear a deck in the headphones before the audience does.
     case setHeadphoneCue(DeckID, Bool)
     /// 0 (only cued decks) ... 1 (only the main mix)
@@ -63,6 +68,11 @@ public enum DJCommand: Codable, Sendable, Equatable {
 
     /// Marks the current position as the first beat of a bar.
     case setFirstBeat(DeckID)
+
+    /// Moves the library selection by some rows.
+    case browse(Int)
+    /// Loads the selected track, unless the deck is playing.
+    case loadSelected(DeckID)
 
     /// Files or folders.
     case importFiles([URL])

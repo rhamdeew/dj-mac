@@ -43,7 +43,8 @@ public final class MixEngine {
     private var devices: OutputDevices?
     private var cuedDecks: Set<DeckID> = []
     private var headphoneMix: Float = 0.5
-    private var mainDeviceID: AudioDeviceID?
+    private var mainDevice: OutputDevice?
+    private var mainVolume: Float = 1
     private let isOffline: Bool
 
     /// Chosen devices by id. Nil main follows the system default; nil headphones is off.
@@ -159,14 +160,14 @@ public final class MixEngine {
 
         do {
             guard let main else { throw OutputError.noDevice }
-            try startMain(on: main.deviceID)
+            try startMain(on: main)
             status.main = main.id
         } catch {
             status.error = "Audio output failed: \(error.localizedDescription)"
         }
         if let headphone {
             do {
-                try headphones.start(on: headphone.deviceID)
+                try headphones.start(on: headphone)
                 status.headphones = headphone.id
             } catch {
                 status.error = status.error ?? "Headphones failed: \(error.localizedDescription)"
@@ -182,19 +183,25 @@ public final class MixEngine {
         var errorDescription: String? { "no output device found." }
     }
 
-    private func startMain(on deviceID: AudioDeviceID) throws {
-        if engine.isRunning, mainDeviceID == deviceID { return }
+    private func startMain(on device: OutputDevice) throws {
+        if engine.isRunning, mainDevice == device { return }
         engine.stop()
-        if engine.outputNode.auAudioUnit.deviceID != deviceID {
-            try engine.outputNode.auAudioUnit.setDeviceID(deviceID)
-        }
+        try engine.outputNode.auAudioUnit.use(device)
         // The new device may run at another sample rate.
         let hardware = engine.outputNode.outputFormat(forBus: 0)
         engine.disconnectNodeOutput(engine.mainMixerNode)
         engine.connect(engine.mainMixerNode, to: engine.outputNode, format: AVAudioFormat(
             standardFormatWithSampleRate: hardware.sampleRate > 0 ? hardware.sampleRate : Self.sampleRate, channels: 2))
+        engine.mainMixerNode.outputVolume = mainVolume
         try engine.start()
-        mainDeviceID = deviceID
+        mainDevice = device
+    }
+
+    /// Volume of the main output only. The headphones have their own.
+    /// - Parameter value: 0...1
+    public func setMainVolume(_ value: Float) {
+        mainVolume = value * value
+        engine.mainMixerNode.outputVolume = mainVolume
     }
 
     /// Lets the headphones hear a deck regardless of its volume and the crossfader.

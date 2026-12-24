@@ -1,18 +1,22 @@
 import DJAudio
 import DJCore
 import DJLibrary
+import DJMIDI
 import SwiftUI
 
 @main
 struct DJMacApp: App {
     @State private var dj: DJController?
+    @State private var hub: ControllerHub?
     @State private var startupError: String?
 
     init() {
         do {
             // `-libraryPath /tmp/test.sqlite` runs against a separate library.
             let library = try UserDefaults.standard.string(forKey: "libraryPath").map(Library.init(path:)) ?? .standard()
-            _dj = State(initialValue: DJController(engine: try MixEngine(), library: library, settings: .standard))
+            let dj = DJController(engine: try MixEngine(), library: library, settings: .standard)
+            _dj = State(initialValue: dj)
+            _hub = State(initialValue: ControllerHub(dj: dj))
         } catch {
             _startupError = State(initialValue: error.localizedDescription)
         }
@@ -21,9 +25,10 @@ struct DJMacApp: App {
     var body: some Scene {
         Window("DJ Mac", id: "main") {
             Group {
-                if let dj {
-                    MixView(dj: dj).toolbar { OutputToolbar(dj: dj) }.onAppear {
+                if let dj, let hub {
+                    MixView(dj: dj).toolbar { OutputToolbar(dj: dj, hub: hub) }.onAppear {
                         dj.start()
+                        hub.start()
                         loadFromArguments(dj)
                     }
                 } else {

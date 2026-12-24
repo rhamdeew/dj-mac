@@ -1,15 +1,19 @@
 import DJAudio
 import DJCore
+import DJMIDI
 import SwiftUI
 
 /// Output devices, headphone blend and headphone volume.
 struct OutputToolbar: ToolbarContent {
     let dj: DJController
+    let hub: ControllerHub
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            ControllerStatus(hub: hub)
             menu("Main output", icon: "hifispeaker", choice: dj.mainOutput, active: dj.outputs.main,
                  none: "System Default") { dj.send(.setMainOutput($0)) }
+            slider("Vol", nil, value: dj.mainVolume, help: "Main volume") { dj.send(.setMainVolume($0)) }
             menu("Headphones", icon: "headphones", choice: dj.headphoneOutput, active: dj.outputs.headphones,
                  none: "Off") { dj.send(.setHeadphoneOutput($0)) }
             if dj.outputs.headphones != nil {

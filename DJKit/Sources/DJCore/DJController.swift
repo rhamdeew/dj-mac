@@ -45,6 +45,7 @@ public final class DJController {
     public private(set) var outputs = MixEngine.OutputStatus()
     public private(set) var mainOutput: String?
     public private(set) var headphoneOutput: String?
+    public private(set) var mainVolume = 1.0
     public private(set) var headphoneMix = 0.5
     public private(set) var headphoneVolume = 0.7
 
@@ -81,6 +82,11 @@ public final class DJController {
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
+    /// Selected rows of the library list.
+    public var librarySelection: Set<Track.ID> = []
+    /// The library list as shown, so that `browse` follows its search and order.
+    @ObservationIgnored public var visibleTracks: [Track.ID] = []
+    @ObservationIgnored private var loopStarts: [DeckID: Double] = [:]
     @ObservationIgnored private let settings: UserDefaults?
 
     /// - Parameter settings: where output choices are remembered, if anywhere.
@@ -93,6 +99,7 @@ public final class DJController {
         mainOutput = settings?.string(forKey: "mainOutput")
         headphoneOutput = settings?.string(forKey: "headphoneOutput")
         engine.chooseOutputs(main: mainOutput, headphones: headphoneOutput)
+        send(.setMainVolume(settings?.object(forKey: "mainVolume") as? Double ?? 1))
         send(.setHeadphoneMix(settings?.object(forKey: "headphoneMix") as? Double ?? 0.5))
         send(.setHeadphoneVolume(settings?.object(forKey: "headphoneVolume") as? Double ?? 0.7))
     }
@@ -161,6 +168,18 @@ public final class DJController {
             if let track = track(on: deck) { library.setHotCue(slot, nil, for: track.id) }
         case let .toggleLoop(deck):
             toggleLoop(deck)
+        case let .loopIn(deck):
+            loopStarts[deck] = nearestBeat(deck, to: engine.position(deck))
+        case let .loopOut(deck):
+            guard let start = loopStarts[deck], let end = nearestBeat(deck, to: engine.position(deck)),
+                  end > start, end < decks[deck]!.duration else { return }
+            setLoop(start...end, on: deck)
+        case let .browse(rows):
+            browse(rows)
+        case let .loadSelected(deck):
+            guard !engine.isPlaying(deck),
+                  let track = visibleTracks.first(where: librarySelection.contains).flatMap(library.track) else { return }
+            load(track.url, on: deck)
         case let .setLoopBeats(deck, beats):
             setLoopBeats(beats, on: deck)
         case let .nudge(deck, seconds):
@@ -210,6 +229,11 @@ public final class DJController {
             guard value.isFinite else { return }
             decks[deck]!.effectAmount = value.clamped(to: 0...1)
             applyEffects(deck)
+        case let .setMainVolume(value):
+            guard value.isFinite else { return }
+            mainVolume = value.clamped(to: 0...1)
+            engine.setMainVolume(Float(mainVolume))
+            settings?.set(mainVolume, forKey: "mainVolume")
         case let .setHeadphoneCue(deck, on):
             decks[deck]!.isCued = on
             engine.setHeadphoneCue(on, on: deck)
@@ -273,6 +297,13 @@ public final class DJController {
         settings?.set(main, forKey: "mainOutput")
         settings?.set(headphones, forKey: "headphoneOutput")
         engine.chooseOutputs(main: main, headphones: headphones)
+    }
+
+    private func browse(_ rows: Int) {
+        guard !visibleTracks.isEmpty else { return }
+        let current = visibleTracks.firstIndex(where: librarySelection.contains)
+        let next = current.map { $0 + rows } ?? (rows > 0 ? 0 : visibleTracks.count - 1)
+        librarySelection = [visibleTracks[next.clamped(to: 0...visibleTracks.count - 1)]]
     }
 
     private func applyEffects(_ deck: DeckID) {
@@ -589,6 +620,7 @@ public final class DJController {
                 taps[deck] = nil
                 previewing.remove(deck)
                 decks[deck]!.cuePoint = 0
+                loopStarts[deck] = nil
                 decks[deck]!.loop = nil
                 scratching.remove(deck)
                 fitTempoRange(deck, to: decks[deck]!.tempo)

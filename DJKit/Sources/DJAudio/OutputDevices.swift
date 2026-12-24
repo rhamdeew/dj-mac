@@ -1,11 +1,27 @@
+import AudioToolbox
 import CoreAudio
 import Foundation
 
 public struct OutputDevice: Identifiable, Sendable, Equatable {
     let deviceID: AudioDeviceID
+    /// First of the two channels used. DJ controllers have the main mix on 1-2 and headphones on 3-4.
+    let firstChannel: Int
+    let channelCount: Int
     /// Stays the same across restarts and reconnects.
     public let id: String
     public let name: String
+}
+
+extension AUAudioUnit {
+    /// Sends stereo to the device's chosen channel pair. Call while stopped.
+    func use(_ device: OutputDevice) throws {
+        if deviceID != device.deviceID { try setDeviceID(device.deviceID) }
+        guard device.channelCount > 2 else { return channelMap = nil }
+        channelMap = (0..<device.channelCount).map { channel in
+            let index = channel - device.firstChannel
+            return NSNumber(value: (0..<2).contains(index) ? index : -1)
+        }
+    }
 }
 
 /// Lists output devices and reports when they, or the system default, change.
@@ -43,12 +59,20 @@ final class OutputDevices {
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return [] }
         var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
-        return ids.compactMap { id in
-            guard outputChannels(id) > 0, let uid = string(id, kAudioDevicePropertyDeviceUID),
+        return ids.flatMap { id -> [OutputDevice] in
+            let channels = outputChannels(id)
+            guard channels > 0, let uid = string(id, kAudioDevicePropertyDeviceUID),
                   let name = string(id, kAudioObjectPropertyName),
                   // Made by the audio engine for its own use.
-                  !uid.hasPrefix("CADefaultDeviceAggregate") else { return nil }
-            return OutputDevice(deviceID: id, id: uid, name: name)
+                  !uid.hasPrefix("CADefaultDeviceAggregate") else { return [] }
+            guard channels >= 4 else {
+                return [OutputDevice(deviceID: id, firstChannel: 0, channelCount: channels, id: uid, name: name)]
+            }
+            return stride(from: 0, to: channels - 1, by: 2).map { first in
+                OutputDevice(
+                    deviceID: id, firstChannel: first, channelCount: channels,
+                    id: first == 0 ? uid : "\(uid)#\(first + 1)", name: "\(name) (\(first + 1)–\(first + 2))")
+            }
         }
     }
 

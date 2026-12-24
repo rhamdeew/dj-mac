@@ -15,7 +15,8 @@
      - Pick a device for each; keep playing if one is unplugged
      - Cue button per deck to preview it in the headphones, plus headphone volume and cue/main blend
      - Keep the two devices in time (each has its own clock); Bluetooth headphones will lag
-4. [ ] **Numark DJ2GO2**: jogs, faders, pads, LEDs, hot-plug, its built-in main and headphone outputs
+4. [x] **Numark DJ2GO2**: jogs, faders, pads, LEDs, hot-plug, its built-in main and headphone outputs
+   - [ ] Confirm every control on the real hardware (built from published codes for the Touch model)
 5. [ ] **MCP server and skill**: an agent picks tracks and plans transitions; the app times them
 
 Later: recording, stems, streaming services, Serato/djay import, more than two decks.

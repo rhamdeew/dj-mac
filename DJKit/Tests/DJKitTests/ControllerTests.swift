@@ -1,0 +1,192 @@
+import CoreMIDI
+import Foundation
+import Synchronization
+import Testing
+@testable import DJAudio
+@testable import DJCore
+@testable import DJLibrary
+@testable import DJMIDI
+
+@MainActor
+struct ControllerTests {
+    let engine: MixEngine
+    let library: Library
+    let dj: DJController
+    let mapping: DJ2GO2
+    private static let sound = URL(filePath: "/System/Library/Sounds/Submarine.aiff")
+
+    init() async throws {
+        engine = try MixEngine(offline: true)
+        library = try Library(path: ":memory:")
+        dj = DJController(engine: engine, library: library)
+        mapping = DJ2GO2(dj: dj)
+        await library.importFiles([Self.sound, URL(filePath: "/System/Library/Sounds/Glass.aiff")])
+        await library.waitForAnalysis()
+        for deck in DeckID.allCases {
+            dj.send(.load(deck, Self.sound))
+            await dj.waitForLoad(deck)
+        }
+        let id = library.track(at: Self.sound)!.id
+        library.setBPM(240, for: id)
+        library.setFirstBeat(0, for: id)
+    }
+
+    private func press(_ status: UInt8, _ note: UInt8) {
+        mapping.handle(MIDIMessage(0x90 | status, note, 127))
+        mapping.handle(MIDIMessage(0x80 | status, note, 0))
+    }
+
+    private func turn(_ channel: UInt8, _ number: UInt8, _ value: UInt8) {
+        mapping.handle(MIDIMessage(0xB0 | channel, number, value))
+    }
+
+    @Test func buttonsReachTheirDeck() {
+        press(1, 0x00)
+        #expect(dj.deck(.b).isPlaying && !dj.deck(.a).isPlaying)
+        press(0, 0x1B)
+        #expect(dj.deck(.a).isCued && !dj.deck(.b).isCued)
+        press(0, 0x02)
+        #expect(dj.syncLeader == .b)
+        press(1, 0x02)
+        #expect(dj.syncLeader == nil)
+    }
+
+    @Test func padsFollowThePadMode() throws {
+        press(4, 0x02)
+        #expect(dj.track(on: .a)?.hotCues == [1: 0])
+        press(4, 0x0A)
+        #expect(dj.track(on: .a)?.hotCues == [:])
+        press(5, 0x11)
+        #expect(dj.deck(.b).loop == 0...0.25)
+        press(5, 0x12)
+        #expect(dj.deck(.b).loop == 0...0.5) // resized, not switched off
+        press(5, 0x12)
+        #expect(dj.deck(.b).loop == nil)
+        press(4, 0x31)
+        #expect(dj.deck(.a).effects == [.echo])
+        press(4, 0x34)
+        #expect(!dj.deck(.a).isKeyLocked)
+
+        press(4, 0x21) // manual loop
+        dj.send(.seek(.a, 0.76))
+        press(4, 0x22)
+        #expect(dj.deck(.a).loop == 0...0.75)
+    }
+
+    @Test func jogScratchesWhenTouchedAndNudgesOtherwise() throws {
+        _ = try engine.renderOffline(frames: 512) // settles the load
+        mapping.handle(MIDIMessage(0x90, 0x06, 127))
+        for _ in 0..<59 { turn(0, 0x06, 1) } // a quarter turn
+        _ = try engine.renderOffline(frames: 22_050)
+        #expect(abs(dj.position(.a) - 0.45) < 0.01)
+        for _ in 0..<59 { turn(0, 0x06, 127) }
+        _ = try engine.renderOffline(frames: 22_050)
+        #expect(dj.position(.a) < 0.01)
+        mapping.handle(MIDIMessage(0x80, 0x06, 0))
+        _ = try engine.renderOffline(frames: 512)
+
+        press(0, 0x00)
+        _ = try engine.renderOffline(frames: 4410)
+        for _ in 0..<10 { turn(0, 0x06, 1) }
+        _ = try engine.renderOffline(frames: 22_050)
+        #expect(abs(dj.position(.a) - 0.615) < 0.003)
+    }
+
+    @Test func unpluggingReleasesTheJog() throws {
+        press(0, 0x00)
+        mapping.handle(MIDIMessage(0x90, 0x06, 127))
+        _ = try engine.renderOffline(frames: 4410)
+        let held = dj.position(.a)
+        mapping.reset()
+        _ = try engine.renderOffline(frames: 22_050)
+        #expect(dj.position(.a) > held + 0.3)
+    }
+
+    @Test func fadersCoverTheirRange() {
+        for (value, crossfader) in [(UInt8(0), -1.0), (64, 0), (127, 1)] {
+            for step in stride(from: 0, through: value, by: 1) { turn(15, 0x08, step) }
+            #expect(dj.crossfader == crossfader)
+            for step in stride(from: 127, through: 0, by: -1) { turn(15, 0x08, UInt8(step)) }
+        }
+        turn(0, 0x09, 127)
+        #expect(dj.deck(.a).tempo == 0.08)
+    }
+
+    @Test func knobsWaitForPickupInsteadOfJumping() {
+        press(0, 0x00)
+        dj.send(.setVolume(.a, 0.5))
+        turn(0, 0x16, 120)
+        #expect(dj.deck(.a).volume == 0.5) // far away while playing: ignored
+        turn(0, 0x16, 100)
+        #expect(dj.deck(.a).volume == 0.5)
+        turn(0, 0x16, 60) // passed it
+        #expect(abs(dj.deck(.a).volume - 60.0 / 127) < 1e-9)
+        turn(0, 0x16, 20) // now in control, even in big steps
+        #expect(abs(dj.deck(.a).volume - 20.0 / 127) < 1e-9)
+    }
+
+    @Test func encoderBrowsesAndLoads() async throws {
+        let ids = library.tracks.map(\.id)
+        dj.visibleTracks = ids
+        turn(15, 0x00, 1)
+        #expect(dj.librarySelection == [ids[0]])
+        turn(15, 0x00, 1)
+        turn(15, 0x00, 1)
+        #expect(dj.librarySelection == [ids[1]])
+        turn(15, 0x00, 127)
+        turn(15, 0x00, 1)
+        mapping.handle(MIDIMessage(0x9F, 0x03, 127))
+        await dj.waitForLoad(.b)
+        #expect(dj.track(on: .b)?.id == ids[1])
+
+        press(1, 0x00)
+        dj.librarySelection = [ids[0]]
+        mapping.handle(MIDIMessage(0x9F, 0x03, 127)) // never replaces a playing track
+        await dj.waitForLoad(.b)
+        #expect(dj.track(on: .b)?.id == ids[1])
+    }
+
+    /// The whole path through CoreMIDI, with a virtual controller standing in for the hardware.
+    @Test func connectsToAVirtualController() async throws {
+        final class Received: Sendable { let bytes = Mutex<[[UInt8]]>([]) }
+        let received = Received()
+        var client = MIDIClientRef(), source = MIDIEndpointRef(), destination = MIDIEndpointRef()
+        #expect(MIDIClientCreate("DJMac test" as CFString, nil, nil, &client) == noErr)
+        defer { MIDIClientDispose(client) }
+        makeVirtualDestination(client, &destination) { bytes in received.bytes.withLock { $0.append(bytes) } }
+        #expect(MIDISourceCreate(client, "DJ2GO2 Touch Test" as CFString, &source) == noErr)
+
+        let hub = ControllerHub(dj: dj)
+        hub.isMonitoring = true
+        hub.start()
+        await wait { hub.connected == "DJ2GO2 Touch Test" }
+
+        var list = MIDIPacketList()
+        let packet = MIDIPacketListInit(&list)
+        _ = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, packet, 0, 3, [0x90, 0x00, 0x7F])
+        MIDIReceived(source, &list)
+        await wait { dj.deck(.a).isPlaying }
+        #expect(hub.log.first?.action == "Play a")
+        // CoreMIDI may join messages into one packet.
+        func sent(_ bytes: [UInt8]) -> Bool { received.bytes.withLock { $0.contains { $0.contains(bytes) } } }
+        await wait { sent(DJ2GO2.reportPositions) }
+        await wait { sent([0x90, 0x00, 0x7F]) } // play light
+
+        MIDIEndpointDispose(source)
+        await wait { hub.connected == nil }
+    }
+
+    /// Waits up to 10 seconds, since other tests share the main thread.
+    private func wait(_ line: SourceLocation = #_sourceLocation, until condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(condition(), sourceLocation: line)
+    }
+}
+
+private func makeVirtualDestination(
+    _ client: MIDIClientRef, _ endpoint: inout MIDIEndpointRef, onBytes: @escaping @Sendable ([UInt8]) -> Void
+) {
+    MIDIDestinationCreateWithBlock(client, "DJ2GO2 Touch Test" as CFString, &endpoint) { list, _ in
+        for packet in list.unsafeSequence() { onBytes(Array(packet.bytes())) }
+    }
+}

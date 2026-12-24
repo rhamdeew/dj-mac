@@ -1,0 +1,140 @@
+import CoreMIDI
+import DJCore
+import Foundation
+import Observation
+
+/// Finds the controller, connects it whenever it is plugged in, and keeps its lights up to date.
+@MainActor
+@Observable
+public final class ControllerHub {
+    public struct LogEntry: Identifiable, Sendable {
+        public let id: Int
+        public let message: MIDIMessage
+        /// Nil if the app does not use this message.
+        public let action: String?
+    }
+
+    /// Name of the connected controller.
+    public private(set) var connected: String?
+    /// Latest messages first, while `isMonitoring`.
+    public private(set) var log: [LogEntry] = []
+    public var isMonitoring = false {
+        didSet { if !isMonitoring { log = [] } }
+    }
+
+    @ObservationIgnored private let mapping: DJ2GO2
+    @ObservationIgnored private var client = MIDIClientRef()
+    @ObservationIgnored private var input = MIDIPortRef()
+    @ObservationIgnored private var output = MIDIPortRef()
+    @ObservationIgnored private var source: MIDIEndpointRef?
+    @ObservationIgnored private var destination: MIDIEndpointRef?
+    @ObservationIgnored private var sentLights: [UInt16: UInt8] = [:]
+    @ObservationIgnored private var lightTask: Task<Void, Never>?
+    @ObservationIgnored private var nextLogID = 0
+
+    private static let logLength = 12
+
+    public init(dj: DJController) { mapping = DJ2GO2(dj: dj) }
+
+    isolated deinit {
+        lightTask?.cancel()
+        MIDIClientDispose(client)
+    }
+
+    public func start() {
+        guard client == 0 else { return }
+        Self.createPorts(client: &client, input: &input, output: &output, hub: WeakHub(self))
+        connect()
+        lightTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.updateLights()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    private struct WeakHub: Sendable {
+        weak let hub: ControllerHub?
+        init(_ hub: ControllerHub) { self.hub = hub }
+    }
+
+    /// Nonisolated because CoreMIDI calls the blocks on its own threads.
+    private nonisolated static func createPorts(
+        client: inout MIDIClientRef, input: inout MIDIPortRef, output: inout MIDIPortRef, hub: WeakHub
+    ) {
+        MIDIClientCreateWithBlock("DJ Mac" as CFString, &client) { notification in
+            guard notification.pointee.messageID == .msgSetupChanged else { return }
+            DispatchQueue.main.async { hub.hub?.connect() }
+        }
+        MIDIInputPortCreateWithProtocol(client, "Input" as CFString, ._1_0, &input) { events, _ in
+            var messages: [MIDIMessage] = []
+            for packet in events.unsafeSequence() {
+                for word in packet.sequence() where word >> 28 == 2 { // MIDI 1.0 channel message
+                    messages.append(MIDIMessage(
+                        UInt8(word >> 16 & 0xFF), UInt8(word >> 8 & 0x7F), UInt8(word & 0x7F)))
+                }
+            }
+            guard !messages.isEmpty else { return }
+            DispatchQueue.main.async { hub.hub?.receive(messages) }
+        }
+        MIDIOutputPortCreate(client, "Output" as CFString, &output)
+    }
+
+    private func connect() {
+        let found = (0..<MIDIGetNumberOfSources()).map(MIDIGetSource).first { Self.isController($0) }
+        if found != source {
+            if let source {
+                MIDIPortDisconnectSource(input, source)
+                mapping.reset()
+            }
+            source = found
+            if let found { MIDIPortConnectSource(input, found, nil) }
+        }
+        let target = (0..<MIDIGetNumberOfDestinations()).map(MIDIGetDestination).first { Self.isController($0) }
+        if target != destination {
+            destination = target
+            sentLights = [:]
+            send(DJ2GO2.reportPositions)
+        }
+        connected = source.map(Self.name)
+    }
+
+    private static func isController(_ endpoint: MIDIEndpointRef) -> Bool {
+        name(endpoint).localizedCaseInsensitiveContains("DJ2GO2")
+    }
+
+    private static func name(_ endpoint: MIDIEndpointRef) -> String {
+        var name: Unmanaged<CFString>?
+        guard MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &name) == noErr else { return "" }
+        return name?.takeRetainedValue() as String? ?? ""
+    }
+
+    private func receive(_ messages: [MIDIMessage]) {
+        for message in messages {
+            let action = mapping.handle(message)
+            guard isMonitoring else { continue }
+            log.insert(LogEntry(id: nextLogID, message: message, action: action), at: 0)
+            if log.count > Self.logLength { log.removeLast() }
+            nextLogID += 1
+        }
+    }
+
+    private func updateLights() {
+        guard destination != nil else { return }
+        for light in mapping.lights() {
+            let key = UInt16(light.status) << 8 | UInt16(light.number)
+            guard sentLights[key] != light.value else { continue }
+            sentLights[key] = light.value
+            send([light.status, light.number, light.value])
+        }
+    }
+
+    private func send(_ bytes: [UInt8]) {
+        guard let destination else { return }
+        var list = MIDIPacketList()
+        let packet = MIDIPacketListInit(&list)
+        // All messages here are far below the 256 bytes a single packet holds.
+        _ = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, packet, 0, bytes.count, bytes)
+        MIDISend(output, destination, &list)
+    }
+}

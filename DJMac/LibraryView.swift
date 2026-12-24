@@ -10,7 +10,6 @@ struct LibraryView: View {
     @FocusState.Binding var isTyping: Bool
 
     @State private var query = ""
-    @State private var selection: Set<Track.ID> = []
     @State private var order = [KeyPathComparator(\Track.artist, comparator: .localizedStandard)]
     @State private var isImporting = false
     @State private var isDropTarget = false
@@ -25,6 +24,7 @@ struct LibraryView: View {
             toolbar(count: rows.count)
             table(rows)
                 .overlay { emptyState(isEmpty: rows.isEmpty) }
+                .onChange(of: rows.map(\.id), initial: true) { _, ids in dj.visibleTracks = ids }
         }
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -90,7 +90,9 @@ struct LibraryView: View {
     }
 
     private func table(_ rows: [Track]) -> some View {
-        Table(of: Track.self, selection: $selection, sortOrder: $order) {
+        ScrollViewReader { scroll in
+        Table(of: Track.self, selection: Binding(get: { dj.librarySelection }, set: { dj.librarySelection = $0 }),
+              sortOrder: $order) {
             TableColumn("Title", value: \.title, comparator: .localizedStandard) { track in
                 HStack(spacing: 6) {
                     ForEach(DeckID.allCases.filter { dj.deck($0).url?.standardizedFileURL == track.url }, id: \.self) {
@@ -128,7 +130,11 @@ struct LibraryView: View {
             guard let track = ids.first.flatMap(library.track), let deck = dj.freeDeck else { return NSSound.beep() }
             dj.send(.load(deck, track.url))
         }
-        .onDeleteCommand { dj.send(.removeTracks(Array(selection))) }
+        .onDeleteCommand { dj.send(.removeTracks(Array(dj.librarySelection))) }
+        .onChange(of: dj.librarySelection) { _, ids in
+            if ids.count == 1, let id = ids.first { scroll.scrollTo(id) }
+        }
+        }
     }
 
     @ViewBuilder private func menu(_ ids: Set<Track.ID>) -> some View {
