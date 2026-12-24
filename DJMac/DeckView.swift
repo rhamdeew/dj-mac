@@ -109,11 +109,9 @@ struct DeckView: View {
                     Text(dj.syncLeader == id ? "Lead" : "Sync").font(.system(size: 13, weight: .semibold))
                     SwitchMark(on: dj.syncLeader != nil)
                 }
-                .foregroundStyle(dj.syncLeader != nil ? .black : id.color)
+                .foregroundStyle(dj.syncLeader != nil ? id.color : .white.opacity(0.85))
                 .frame(width: 78, height: 28)
-                .background(dj.syncLeader != nil ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
-                .contentShape(Rectangle())
+                .controlSurface(id.color, active: dj.syncLeader != nil)
             }
             .buttonStyle(.plain)
             .disabled(!dj.canSync(id) && dj.syncLeader == nil)
@@ -155,11 +153,9 @@ struct DeckView: View {
                     Text("Key").font(.system(size: 12, weight: .semibold))
                     SwitchMark(on: deck.isKeyLocked)
                 }
-                .foregroundStyle(deck.isKeyLocked ? .black : id.color)
+                .foregroundStyle(deck.isKeyLocked ? id.color : .white.opacity(0.85))
                 .frame(width: 50, height: 24)
-                .background(deck.isKeyLocked ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
-                .contentShape(Rectangle())
+                .controlSurface(id.color, active: deck.isKeyLocked)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Key lock")

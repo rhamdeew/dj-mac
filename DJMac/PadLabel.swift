@@ -15,6 +15,20 @@ struct SwitchMark: View {
     }
 }
 
+extension View {
+    func controlSurface(_ accent: Color, active: Bool, wash: Double = 0) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return background {
+            shape.fill(LinearGradient(colors: [Color(white: 0.235), Color(white: 0.19)],
+                                      startPoint: .top, endPoint: .bottom))
+                .overlay(shape.fill(accent.opacity(active ? 0.20 : wash)))
+                .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.24), radius: 1, y: 1)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 struct PadLabel: View {
     enum Behavior { case toggle, tap, hold, slice, reverse, cue, hotCue }
     static let height: CGFloat = 34
@@ -35,48 +49,54 @@ struct PadLabel: View {
         self.isLit = isLit
     }
 
+    private var accent: Color {
+        switch behavior {
+        case .hold, .slice: Color(red: 0.78, green: 0.68, blue: 1)
+        case .tap: Color(red: 0.46, green: 0.90, blue: 0.78)
+        default: color
+        }
+    }
+
     var body: some View {
-        let hold = behavior == .hold || behavior == .slice
-        let shape = RoundedRectangle(cornerRadius: hold ? 4 : 7, style: .continuous)
+        let momentary = behavior == .hold || behavior == .slice || behavior == .tap
         VStack(spacing: 1) {
-            Text(text).font(.system(size: 12, weight: .semibold))
-            mark
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                .opacity(isLit ? 1 : 0.88)
-                .frame(height: 11)
-                .accessibilityHidden(true)
+            Text(text).font(.system(size: behavior == .hotCue ? 13 : 12, weight: .semibold))
+            if behavior != .toggle {
+                mark
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(isLit || momentary || behavior == .hotCue ? accent : .white.opacity(0.7))
+                    .frame(height: 11)
+                    .accessibilityHidden(true)
+            }
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.82)
+        .minimumScaleFactor(0.78)
         .padding(.horizontal, 2)
         .frame(width: width, height: Self.height)
-        .foregroundStyle(isLit ? .black : color)
-        .background(isLit ? color : Theme.groove, in: shape)
-        .overlay(shape.strokeBorder(color, style: StrokeStyle(lineWidth: 1.25, dash: hold && !isLit ? [4, 2] : [])))
+        .foregroundStyle(isLit && behavior != .hotCue ? accent : .white.opacity(0.92))
+        .overlay(alignment: .bottom) {
+            if behavior == .toggle {
+                Capsule().fill(isLit ? accent : Color(white: 0.49))
+                    .frame(width: 17, height: 2)
+                    .shadow(color: isLit ? accent : .clear, radius: 3)
+                    .padding(.bottom, 4)
+            }
+        }
+        .controlSurface(accent, active: isLit, wash: momentary ? 0.09 : 0)
         .opacity(enabled ? 1 : 0.5)
-        .shadow(color: isAutomated && isLit && behavior != .hotCue ? color.opacity(0.8) : .clear, radius: 6)
+        .shadow(color: isAutomated && isLit && behavior != .hotCue ? accent.opacity(0.6) : .clear, radius: 6)
         .animation(isAutomated ? .smooth(duration: 0.25) : nil, value: isLit)
-        .contentShape(Rectangle())
         .accessibilityValue(behavior == .toggle ? (isLit ? "On" : "Off") : "")
     }
 
     @ViewBuilder private var mark: some View {
         switch behavior {
-        case .toggle:
-            HStack(spacing: 3) {
-                SwitchMark(on: isLit)
-                if width >= 44 { Text(isLit ? "ON" : "OFF") }
-            }
-        case .hold: Text("HOLD")
+        case .toggle: EmptyView()
+        case .hold: Text("Hold")
         case .slice: Image(systemName: "hand.point.up.left.fill")
-        case .tap: Text("TAP")
-        case .reverse:
-            HStack(spacing: 3) {
-                SwitchMark(on: isLit)
-                Text("HOLD")
-            }
-        case .cue: Text("TAP/HOLD")
-        case .hotCue: Text(isLit ? "GO" : "SET")
+        case .tap: Text("Tap")
+        case .reverse, .cue: Text("Tap / Hold")
+        case .hotCue: Text(isLit ? "Go" : "Set").foregroundStyle(isLit ? .white : color)
         }
     }
 }

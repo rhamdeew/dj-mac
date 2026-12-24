@@ -48,11 +48,9 @@ struct MixView: View {
                     Text("Fader Start").font(.system(size: 12, weight: .semibold))
                     SwitchMark(on: dj.isFaderStartOn)
                 }
-                .foregroundStyle(dj.isFaderStartOn ? .black : Theme.cap)
+                .foregroundStyle(dj.isFaderStartOn ? Theme.cap : .white.opacity(0.85))
                 .frame(width: 108, height: 24)
-                .background(dj.isFaderStartOn ? Theme.cap : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.cap, lineWidth: 1.5))
-                .contentShape(Rectangle())
+                .controlSurface(Theme.cap, active: dj.isFaderStartOn)
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(dj.isFaderStartOn ? .isSelected : [])
@@ -81,11 +79,9 @@ struct MixView: View {
                     Image(systemName: "headphones").font(.system(size: 12, weight: .semibold))
                     SwitchMark(on: deck.isCued)
                 }
-                .foregroundStyle(deck.isCued ? .black : id.color)
+                .foregroundStyle(deck.isCued ? id.color : .white.opacity(0.85))
                 .frame(width: 44, height: 22)
-                .background(deck.isCued ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
-                .contentShape(Rectangle())
+                .controlSurface(id.color, active: deck.isCued)
             }
             .buttonStyle(.plain)
             .disabled(dj.outputs.headphones == nil)

@@ -65,12 +65,12 @@ private struct StemPad: View {
             .background {
                 GeometryReader { geo in
                     Theme.groove.overlay(alignment: .bottom) {
-                        id.color.opacity(0.38).frame(height: geo.size.height * level)
+                        id.color.opacity(0.20).frame(height: geo.size.height * level)
                     }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color.opacity(level > 0 ? 1 : 0.3)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.10)))
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 3).onChanged { drag in
                 if initial == nil { initial = level }

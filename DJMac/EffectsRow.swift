@@ -22,21 +22,23 @@ struct EffectsRow: View {
         let deck = dj.deck(id)
         VStack(spacing: 7) {
             switches
-            HStack(spacing: 4) {
-                VStack(spacing: 0) {
-                    Picker("Pads", selection: Binding(get: { selectedMode }, set: { mode = $0 })) {
-                        ForEach(Mode.allCases.filter { $0 != .stems || dj.stemsEnabled }, id: \.self) { Text($0.rawValue).tag($0) }
+            GeometryReader { row in
+                let gap: CGFloat = row.size.width < 355 ? 3 : 5
+                let selector = max(67, (row.size.width - 4 * gap) / 5)
+                let count: CGFloat = selectedMode == .slice ? 8 : 4
+                let width = max(1, (row.size.width - selector) / count - gap)
+                HStack(spacing: gap) {
+                    VStack(spacing: 0) {
+                        Picker("Pads", selection: Binding(get: { selectedMode }, set: { mode = $0 })) {
+                            ForEach(Mode.allCases.filter { $0 != .stems || dj.stemsEnabled }, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: selector)
+                        .help("Choose effects, slip rolls, beat slices or stems")
+                        if selectedMode == .slice {
+                            Text("HOLD").font(.system(size: 9, weight: .bold)).foregroundStyle(id.color)
+                        }
                     }
-                    .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 67)
-                    .help("Choose effects, slip rolls, beat slices or stems")
-                    if selectedMode == .slice {
-                        Text("HOLD").font(.system(size: 9, weight: .bold)).foregroundStyle(id.color)
-                    }
-                }
-                GeometryReader { geo in
-                    let count: CGFloat = selectedMode == .slice ? 8 : 4
-                    let width = max(1, (geo.size.width + 3) / count - 3)
-                    HStack(spacing: 3) {
+                    HStack(spacing: gap) {
                         switch selectedMode {
                         case .stems:
                             StemControls(dj: dj, id: id)
@@ -63,8 +65,8 @@ struct EffectsRow: View {
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(height: PadLabel.height)
             }
+            .frame(height: PadLabel.height)
         }
         .onChange(of: dj.stemsEnabled) { _, enabled in
             if enabled { mode = .stems }
@@ -77,11 +79,12 @@ struct EffectsRow: View {
     private var switches: some View {
         GeometryReader { geo in
             let compact = geo.size.width < 288
+            let width = (geo.size.width - 20) / 5
             HStack(spacing: compact ? 3 : 5) {
-                toggle(.echo, "Echo", compact ? 36 : 46)
-                toggle(.reverb, "Reverb", compact ? 42 : 53)
-                toggle(.flanger, "Flanger", compact ? 43 : 54)
-                ReversePad(dj: dj, id: id)
+                toggle(.echo, "Echo", compact ? 36 : width)
+                toggle(.reverb, "Reverb", compact ? 42 : width)
+                toggle(.flanger, "Flanger", compact ? 43 : width)
+                ReversePad(dj: dj, id: id, width: compact ? 48 : width)
                 Fader(
                     name: "Effect amount \(id.label)", value: dj.deck(id).effectAmount, range: 0...1, reset: 0.5,
                     axis: .horizontal, tint: id.color
@@ -147,12 +150,13 @@ private struct MomentaryPad: View {
 private struct ReversePad: View {
     let dj: DJController
     let id: DeckID
+    let width: CGFloat
     @State private var press: (start: Date, wasOn: Bool)?
     @GestureState private var held = false
 
     var body: some View {
         let deck = dj.deck(id)
-        PadLabel(.reverse, text: "REV", width: 50, color: id.color, isLit: deck.isReversing)
+        PadLabel(.reverse, text: "REV", width: width, color: id.color, isLit: deck.isReversing)
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($held) { _, down, _ in down = true }
                 .onChanged { value in

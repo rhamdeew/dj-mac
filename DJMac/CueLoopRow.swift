@@ -14,14 +14,15 @@ struct CueLoopRow: View {
     var body: some View {
         let deck = dj.deck(id)
         GeometryReader { geo in
-            let compact = geo.size.width < 306
+            let compact = geo.size.width < 326
+            let extra = max(0, min(1, (geo.size.width - 326) / 200))
             HStack(spacing: compact ? 2 : 5) {
-                cueButton(width: compact ? 49 : 52)
+                cueButton(width: compact ? 49 : (geo.size.width - 20) / 5)
                 Spacer(minLength: 0)
-                ForEach(0..<Track.hotCueSlots, id: \.self) { hotCue($0, width: compact ? 23 : 26) }
+                ForEach(0..<Track.hotCueSlots, id: \.self) { hotCue($0, width: compact ? 23 : 30 + 18 * extra) }
                 Spacer(minLength: 0)
                 sizeButton("Halve loop", icon: "minus", deck: deck, offset: -1)
-                loopButton(deck, width: compact ? 52 : 62)
+                loopButton(deck, width: compact ? 52 : 62 + 20 * extra)
                 sizeButton("Double loop", icon: "plus", deck: deck, offset: 1)
             }
         }
