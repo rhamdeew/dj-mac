@@ -159,7 +159,7 @@ struct LibraryView: View {
                 Button("Audio Files or Folders…") { isImporting = true }
                 Button("Serato or djay…") {
                     let panel = NSOpenPanel()
-                    panel.title = "Import a Serato crate, database V2 or djay Media Library"
+                    panel.title = "Choose a Serato crate, database V2, djay library or playlist CSV"
                     panel.directoryURL = URL.musicDirectory
                     panel.canChooseDirectories = true
                     panel.begin { if $0 == .OK { externalURL = panel.url } }

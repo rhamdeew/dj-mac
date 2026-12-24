@@ -19,6 +19,10 @@ struct ImportListView: View {
                 let fresh = preview.files.filter { library.track(at: $0) == nil }.count
                 Text("\(fresh) new  ·  \(preview.files.count - fresh) already in library  ·  \(preview.skipped) unavailable or unsupported  ·  \(preview.duplicates) repeated")
                     .font(.callout).foregroundStyle(.secondary)
+                if preview.source.pathExtension.lowercased() == "csv" {
+                    Text("Local file links keep playlist order. Rows without links need a unique title and artist match in DJ Mac.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if !preview.files.isEmpty {
                     List(preview.files, id: \.self) { file in
                         HStack {
@@ -30,6 +34,17 @@ struct ImportListView: View {
                             if library.track(at: file) != nil { Image(systemName: "checkmark").foregroundStyle(.secondary) }
                         }
                     }.frame(height: 220)
+                }
+                if !preview.skippedEntries.isEmpty {
+                    DisclosureGroup("Skipped playlist entries (\(preview.skippedEntries.count))") {
+                        ScrollView {
+                            LazyVStack(alignment: .leading) {
+                                ForEach(preview.skippedEntries.indices, id: \.self) { i in
+                                    Text(preview.skippedEntries[i]).font(.caption).textSelection(.enabled)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: 100)
+                    }
                 }
                 if preview.canScanCues {
                     Toggle("Import \(preview.isDjay ? "djay" : "Serato") hot cues into empty slots 1–4", isOn: $includeCues)
@@ -87,7 +102,7 @@ struct ImportListView: View {
         .frame(width: 500, alignment: .leading).padding(20)
         .interactiveDismissDisabled(importing)
         .task {
-            do { preview = try await ExternalLibrary.preview(url) }
+            do { preview = try await ExternalLibrary.preview(url, matching: library.tracks) }
             catch { self.error = error.localizedDescription }
         }
     }

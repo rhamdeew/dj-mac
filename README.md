@@ -103,12 +103,14 @@ Transition styles are `auto`, `bass_swap`, `filter`, `loop_roll`, `blend`, `echo
 ## Import from Serato or djay
 
 1. Open the **Import** menu in the library and choose **Serato or djay…**.
-2. Select a Serato `.crate` from `~/Music/_Serato_/Subcrates`, the Serato `database V2` file, or the `.djayMediaLibrary` package under `~/Music/djay`. Close the source app first for a consistent snapshot.
+2. Select a Serato `.crate` from `~/Music/_Serato_/Subcrates`, the Serato `database V2` file, the `.djayMediaLibrary` package under `~/Music/djay`, or a playlist CSV. Close the source app first for a consistent snapshot.
 3. Review the counts and file list, then click **Import List**. Reopen it from **All tracks → Imported**. Choose **Restore Import Order** after sorting, or **Remove List Only** to keep the tracks without the list.
 
 DJ Mac reads local audio references, keeps the first occurrence of each path and skips unsupported or unavailable entries. Reimporting the same source replaces its list. Existing DJ Mac cues and BPM edits are preserved. The source library and music files stay unchanged.
 
-Format support is based on the local libraries tested. Serato crates keep their track order. The djay reader extracts explicit file URLs from local location records in a temporary database copy. It skips bookmark-only records. Streaming tracks, source beat grids and djay playlist structure are outside this import.
+To preserve the order of a djay playlist, use [Export as CSV](https://help.algoriddim.com/user-manual/djay-pro-mac/preparing-your-music/your-collection/playlists) in djay and select the exported file. DJ Mac uses absolute local paths or file URLs in the URL or Path column. Rows without a link need a unique Title and Artist match in DJ Mac. Review **Skipped playlist entries** to see missing, repeated and ambiguous entries. Each CSV becomes one list. Import the library separately for cue points.
+
+Format support is based on the local libraries tested. Serato crates keep their track order. The djay reader extracts explicit file URLs from local location records in a temporary database copy. It skips bookmark-only records. Streaming tracks, source beat grids and djay playlist folders are outside this import.
 
 For Serato imports, enable **Import Serato hot cues into empty slots 1–4** in the preview to scan MP3 files for [Markers2](https://github.com/Holzhaus/serato-tags/blob/main/docs/serato_markers2.md) tags. The scan is off by default. DJ Mac keeps the stored positions in seconds, skips slots that already have a cue and ignores cues past the end. Legacy markers, loops, colors and labels are not transferred.
 

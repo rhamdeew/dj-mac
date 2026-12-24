@@ -215,6 +215,48 @@ struct LibraryTests {
         #expect(library.track(track.id)?.hotCues == [0: 0.5, 3: 0.25])
     }
 
+    @Test func djayCSVKeepsOrderAndSkipsAmbiguousOrRemoteEntries() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = folder.appending(path: "Лето, live.aiff")
+        let b = folder.appending(path: "Second.aiff")
+        for file in [a, b] {
+            try FileManager.default.copyItem(at: URL(filePath: "/System/Library/Sounds/Glass.aiff"), to: file)
+        }
+        let csv = folder.appending(path: "Weekend.csv")
+        let rows = [
+            "Title,Artist,Album,Time,BPM,Key,URL",
+            "\"Live, \"\"2024\"\"\",Band,,,,,\"\(a.absoluteString)\"",
+            "Track,Band,,,,,",
+            "Same,Band,,,,,",
+            "Track,Band,,,,,https://example.com/song.mp3",
+            "Track,Band,,,,,file://remote/music/song.mp3",
+            "Duplicate,Band,,,,,\"\(a.path)\"",
+        ]
+        let content = "\u{feff}" + rows.joined(separator: "\r\n")
+        try content.write(to: csv, atomically: true, encoding: .utf8)
+        func track(_ url: URL, _ title: String) -> Track {
+            Track(url: url, title: title, artist: "BAND", album: "", duration: 1, bpm: nil, bpmSource: nil, isAnalyzed: true)
+        }
+        let tracks = [track(b, "Track"), track(a, "Same"), track(b, "Same")]
+        let preview = try await ExternalLibrary.preview(csv, matching: tracks)
+        #expect(preview.name == "djay · Weekend")
+        #expect(preview.files == [a, b] && preview.skipped == 3 && preview.duplicates == 1)
+        #expect(preview.skippedEntries.count == 4)
+        #expect(preview.skippedEntries.first?.contains("Multiple library matches") == true)
+        #expect(preview.skippedEntries.last?.contains("Repeated file") == true)
+        let library = try Library(path: ":memory:")
+        try await library.importList(preview)
+        await library.waitForAnalysis()
+        let ids = try #require(library.importedLists[preview.id])
+        #expect(ids.compactMap { library.track($0)?.url } == [a, b])
+        try "Title;Artist\nTrack;Band".write(to: csv, atomically: true, encoding: .utf16)
+        let utf16 = try await ExternalLibrary.preview(csv, matching: tracks)
+        #expect(utf16.files == [b])
+        try "Bad,Columns\n1,2".write(to: csv, atomically: true, encoding: .utf8)
+        await #expect(throws: ExternalLibrary.ImportError.self) { try await ExternalLibrary.preview(csv) }
+    }
+
     @Test func djayReadsOnlyLocalFileReferences() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

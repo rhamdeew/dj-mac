@@ -10,11 +10,13 @@ public struct ExternalLibrary: Identifiable, Sendable {
     public let files: [URL]
     public let skipped: Int
     public let duplicates: Int
+    public let skippedEntries: [String]
     public var isDjay: Bool { source.lastPathComponent == "MediaLibrary.db" }
     private(set) var djayCues: [URL: [Int: Double]] = [:]
 
     public static func name(_ url: URL) -> String {
         switch url.pathExtension.lowercased() {
+        case "csv": "djay · " + url.deletingPathExtension().lastPathComponent
         case "crate": "Serato · " + url.deletingPathExtension().lastPathComponent
         case "db", "djaymedialibrary": "djay · Local tracks"
         default: "Serato · Library"
@@ -22,25 +24,31 @@ public struct ExternalLibrary: Identifiable, Sendable {
     }
 
     public enum ImportError: LocalizedError {
-        case unsupported, invalid, busy
+        case unsupported, invalid, busy, csv
         public var errorDescription: String? {
             switch self {
-            case .unsupported: "Choose a Serato .crate, database V2, or a djay Media Library."
+            case .unsupported: "Choose a Serato .crate, database V2, djay Media Library or playlist CSV."
+            case .csv: "Choose a djay playlist CSV with URL, Path or Title and Artist columns."
             case .invalid: "Could not read this library format. Check the source file and try again."
             case .busy: "Another import is in progress. Try again when it finishes."
             }
         }
     }
 
-    public static func preview(_ url: URL) async throws -> Self {
-        try await Task.detached(priority: .utility) { try Self(reading: url) }.value
+    public static func preview(_ url: URL, matching tracks: [Track] = []) async throws -> Self {
+        try await Task.detached(priority: .utility) { try Self(reading: url, matching: tracks) }.value
     }
 
-    private init(reading url: URL) throws {
+    private init(reading url: URL, matching tracks: [Track]) throws {
         guard url.isFileURL else { throw ImportError.unsupported }
         let paths: [String?]
+        var entries: [DjayPlaylist.Entry] = []
         var root = URL(filePath: "/")
-        if url.pathExtension.lowercased() == "crate" || url.lastPathComponent == "database V2" {
+        if url.pathExtension.lowercased() == "csv" {
+            source = url.standardizedFileURL
+            entries = try DjayPlaylist.entries(from: source, tracks: tracks)
+            paths = entries.map(\.path)
+        } else if url.pathExtension.lowercased() == "crate" || url.lastPathComponent == "database V2" {
             source = url.standardizedFileURL
             paths = try Self.serato(url)
             // A crate on a removable volume can refer to paths relative to that volume.
@@ -56,16 +64,34 @@ public struct ExternalLibrary: Identifiable, Sendable {
         }
         var seen = Set<String>(), found: [URL] = []
         var repeats = 0
-        for path in paths {
+        var issues: [String] = []
+        func skip(_ index: Int, reason: String) {
+            guard !entries.isEmpty else { return }
+            let entry = entries[index]
+            issues.append(entry.label + " · " + (entry.issue ?? reason))
+        }
+        for (index, path) in paths.enumerated() {
             guard let path, !path.isEmpty, !path.contains("\0"), !path.contains("://"),
-                  !path.split(separator: "/").contains("..") else { continue }
+                  !path.split(separator: "/").contains("..") else {
+                skip(index, reason: "Invalid file path")
+                continue
+            }
             let file = URL(filePath: path, relativeTo: root).absoluteURL.standardizedFileURL
             guard let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .audio),
                   !type.conforms(to: .midi), !type.conforms(to: .m3uPlaylist),
                   (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-                  FileManager.default.isReadableFile(atPath: file.path) else { continue }
-            if seen.insert(file.path).inserted { found.append(file) } else { repeats += 1 }
+                  FileManager.default.isReadableFile(atPath: file.path) else {
+                skip(index, reason: "Unavailable or unsupported file")
+                continue
+            }
+            if seen.insert(file.path).inserted {
+                found.append(file)
+            } else {
+                repeats += 1
+                skip(index, reason: "Repeated file")
+            }
         }
+        skippedEntries = issues
         files = found
         djayCues = djayCues.filter { seen.contains($0.key.path) }
         duplicates = repeats
