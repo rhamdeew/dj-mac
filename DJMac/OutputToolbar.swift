@@ -2,6 +2,7 @@ import DJAudio
 import DJCore
 import DJMIDI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Output devices, headphone blend and headphone volume.
 struct OutputToolbar: ToolbarContent {
@@ -9,6 +10,32 @@ struct OutputToolbar: ToolbarContent {
     let hub: ControllerHub
 
     var body: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button {
+                if dj.recordingURL != nil {
+                    dj.stopRecording()
+                } else {
+                    let panel = NSSavePanel()
+                    panel.allowedContentTypes = [.wav]
+                    panel.nameFieldStringValue = "DJ Mix " + Date.now.formatted(.iso8601).replacingOccurrences(of: ":", with: "-") + ".wav"
+                    panel.prompt = "Record"
+                    panel.begin { response in
+                        if response == .OK, let url = panel.url { dj.startRecording(to: url) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: dj.recordingURL == nil ? "record.circle" : "stop.circle.fill")
+                        .foregroundStyle(.red)
+                    if dj.recordingURL != nil {
+                        Text(Duration.seconds(dj.recordedSeconds), format: .time(pattern: .hourMinuteSecond))
+                            .monospacedDigit()
+                    } else { Text("REC") }
+                }
+            }
+            .help(dj.recordingURL.map { "Stop recording \($0.lastPathComponent)" } ?? "Record the main mix to stereo WAV")
+            .accessibilityLabel(dj.recordingURL == nil ? "Record main mix" : "Stop recording")
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             ControllerStatus(hub: hub)
             menu("Main output", icon: "hifispeaker", choice: dj.mainOutput, active: dj.outputs.main,

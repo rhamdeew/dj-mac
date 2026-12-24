@@ -48,6 +48,74 @@ struct MixTests {
         return Double(crossings) * MixEngine.sampleRate / Double(x.count)
     }
 
+    @Test func recordingCapturesMasterWithoutCueOrSpeakerVolume() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await load(.a, sine(440))
+        try await load(.b, sine(2000))
+        dj.send(.setCrossfader(-1))
+        dj.send(.setMainVolume(0))
+        dj.send(.setHeadphoneCue(.b, true))
+        dj.send(.setHeadphoneMix(0))
+        dj.send(.play(.b))
+        _ = try engine.renderOffline(frames: 8192)
+        dj.startRecording(to: url)
+        #expect(dj.recordingURL == url)
+        _ = try engine.renderOffline(frames: 11_025)
+        dj.send(.play(.a))
+        let muted = try engine.renderOffline(frames: 44_100)
+        #expect(rms(muted) < 0.0001)
+        dj.refresh()
+        #expect(dj.recordedSeconds == 1)
+        dj.stopRecording()
+        #expect(dj.recordingError == nil && dj.recordingURL == nil)
+        let file = try AVAudioFile(forReading: url)
+        #expect(file.length == 55_125 && file.fileFormat.channelCount == 2)
+        #expect(file.fileFormat.streamDescription.pointee.mBitsPerChannel == 24)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 55_125))
+        try file.read(into: buffer)
+        for channel in 0..<2 {
+            let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![channel], count: Int(buffer.frameLength)))
+            #expect(rms(samples.prefix(10_000)) < 0.0001)
+            #expect(abs(frequency(samples.suffix(22_050)) - 440) < 5)
+        }
+    }
+
+    @Test func recordingFlushesPartialBlocksAndResetsBetweenTakes() throws {
+        for frames in [12_345, 513] {
+            let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+            defer { try? FileManager.default.removeItem(at: url) }
+            try engine.startRecording(to: url)
+            #expect(throws: MixRecorder.Problem.self) { try engine.startRecording(to: url) }
+            _ = try engine.renderOffline(frames: frames)
+            try engine.stopRecording()
+            _ = try engine.renderOffline(frames: 512)
+            #expect(try AVAudioFile(forReading: url).length == Int64(frames))
+        }
+    }
+
+    @Test func recordingPreservesMixAcrossRingWrap() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await load(.a, sine(330, seconds: 9))
+        dj.send(.play(.a))
+        dj.send(.setEffect(.a, .flanger, true))
+        try engine.startRecording(to: url)
+        var mix: [Float] = []
+        for _ in 0..<4 {
+            mix += try engine.renderOffline(frames: 88_200)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try engine.stopRecording()
+        let file = try AVAudioFile(forReading: url)
+        #expect(file.length == Int64(mix.count))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(mix.count)))
+        try file.read(into: buffer)
+        let recorded = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+        let error = zip(mix, recorded).reduce(Float.zero) { max($0, abs($1.0 - $1.1)) }
+        #expect(error < 0.00001)
+    }
+
     @Test func silentUntilPlayedThenSilentWhenPaused() async throws {
         try await load(.a, sine(440))
         #expect(try rms(engine.renderOffline(frames: 8192)) == 0)

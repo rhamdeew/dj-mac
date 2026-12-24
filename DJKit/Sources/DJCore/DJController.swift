@@ -49,6 +49,24 @@ public final class DJController {
     public private(set) var mainVolume = 1.0
     public private(set) var headphoneMix = 0.5
     public private(set) var headphoneVolume = 0.7
+    public private(set) var recordingURL: URL?
+    public private(set) var recordedSeconds = 0
+    public var recordingError: String?
+
+    public func startRecording(to url: URL) {
+        guard recordingURL == nil else { return }
+        do {
+            try engine.startRecording(to: url)
+            recordedSeconds = 0
+            recordingURL = url
+        } catch { recordingError = error.localizedDescription }
+    }
+
+    public func stopRecording() {
+        guard recordingURL != nil else { return }
+        do { try engine.stopRecording() } catch { recordingError = error.localizedDescription }
+        recordingURL = nil
+    }
 
     private struct SyncState: Equatable {
         var leader: DeckID
@@ -295,6 +313,10 @@ public final class DJController {
     /// Picks up changes made by the audio thread, such as reaching the end of a track.
     func refresh() {
         engine.collectGarbage()
+        if recordingURL != nil {
+            if recordedSeconds != engine.recordedSeconds { recordedSeconds = engine.recordedSeconds }
+            if !engine.isRecording { stopRecording() }
+        }
         for deck in DeckID.allCases {
             engine.setBeatLength(60 / (currentBPM(deck) ?? 120), on: deck)
             let playing = engine.isPlaying(deck)

@@ -37,6 +37,9 @@ Later: streaming services, Serato/djay import, more than two decks.
    - Existing tracks are analyzed in the background on launch. Uncertain keys stay blank.
    - Prefer compatible Camelot codes. For distant keys, auto uses echo or cut. Explicit styles still take priority.
    - [x] Let agents filter MCP library searches by harmonic compatibility with a reference track.
-3. [ ] Record the main mix.
+3. [x] Record the main mix.
+   - Click REC and choose a WAV file. Click the stop icon beside the timer to finish.
+   - Stereo 24-bit, 44.1 kHz, after the limiter and before speaker volume. Headphone cues stay out.
+   - Start a new take before the WAV limit of about 4 hours 30 minutes.
 4. [ ] Add performance effects including slip roll, brake echo, stutter, phaser, ping-pong delay and slicer.
 5. [ ] Separate stems for independent vocal, drum and bass mixing.

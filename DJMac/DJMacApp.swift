@@ -36,6 +36,13 @@ struct DJMacApp: App {
                         startAgents()
                         loadFromArguments(dj)
                     }
+                    .onDisappear { dj.stopRecording() }
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                        dj.stopRecording()
+                    }
+                    .alert("Recording error", isPresented: Binding(
+                        get: { dj.recordingError != nil }, set: { if !$0 { dj.recordingError = nil } }
+                    )) { Button("OK") {} } message: { Text(dj.recordingError ?? "") }
                 } else {
                     ContentUnavailableView(
                         "DJ Mac could not start", systemImage: "exclamationmark.triangle", description: Text(startupError ?? ""))

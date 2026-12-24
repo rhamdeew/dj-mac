@@ -39,6 +39,7 @@ public final class MixEngine {
     private var configObserver: (any NSObjectProtocol)?
     private let mainSend = AVAudioMixerNode()
     private let bridge = ClockBridge()
+    private let recorder = MixRecorder()
     let headphones: HeadphoneOutput
     private var devices: OutputDevices?
     private var cuedDecks: Set<DeckID> = []
@@ -76,7 +77,8 @@ public final class MixEngine {
         let limiter = Self.makeLimiter()
         let headphoneBus = AVAudioMixerNode()
         let bridgeNode = KernelUnit.makeNode(bridge)
-        [mainSend, headphoneBus, bridgeNode].forEach(engine.attach)
+        let recordingNode = KernelUnit.makeNode(recorder)
+        [mainSend, headphoneBus, bridgeNode, recordingNode].forEach(engine.attach)
         engine.attach(master)
         engine.attach(limiter)
         for deck in DeckID.allCases {
@@ -112,7 +114,8 @@ public final class MixEngine {
                 reverbSend: reverbSend, cueSend: cueSend)
         }
         engine.connect(master, to: limiter, format: format)
-        engine.connect(limiter, to: [
+        engine.connect(limiter, to: recordingNode, format: format)
+        engine.connect(recordingNode, to: [
             AVAudioConnectionPoint(node: engine.mainMixerNode, bus: 0), AVAudioConnectionPoint(node: mainSend, bus: 0),
         ], fromBus: 0, format: format)
         engine.connect(mainSend, to: headphoneBus, fromBus: 0, toBus: headphoneBus.nextAvailableInputBus, format: format)
@@ -133,7 +136,13 @@ public final class MixEngine {
     isolated deinit {
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         engine.stop()
+        try? recorder.stop()
     }
+
+    public var isRecording: Bool { recorder.isCapturing }
+    public var recordedSeconds: Int { recorder.seconds }
+    public func startRecording(to url: URL) throws { try recorder.start(url: url) }
+    public func stopRecording() throws { try recorder.stop() }
 
     /// Starts output and keeps it running as devices come and go.
     public func start() {
