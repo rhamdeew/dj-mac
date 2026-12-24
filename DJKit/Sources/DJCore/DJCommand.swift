@@ -10,6 +10,17 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case togglePlay(DeckID)
     /// Seconds from the start of the track.
     case seek(DeckID, Double)
+    /// Cue button down. Playing: return to the cue point and stop. Stopped: set the cue point here,
+    /// or, when already on it, play until `cueUp`.
+    case cueDown(DeckID)
+    case cueUp(DeckID)
+    /// Jumps to a saved hot cue, or saves the current position if the slot is empty.
+    case hotCue(DeckID, Int)
+    case clearHotCue(DeckID, Int)
+    /// Starts a loop on the nearest beat, or ends the current one.
+    case toggleLoop(DeckID)
+    /// Loop length in beats. Also resizes a running loop.
+    case setLoopBeats(DeckID, Double)
     /// Shifts the track by some seconds through a brief speed change, to line up beats.
     case nudge(DeckID, Double)
     /// Hand on the record: the track stops and follows `scratchMove` until `scratchEnd`.

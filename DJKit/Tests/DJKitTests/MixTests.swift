@@ -238,4 +238,14 @@ struct MixTests {
         }
         #expect(zip(out, out.dropFirst()).map { abs($0 - $1) }.max()! < 0.02)
     }
+
+    @Test func loopDoesNotClick() async throws {
+        try await load(.a, sine(100))
+        engine.setLoop(1...1.4975, on: .a) // ends at a different point in the wave
+        dj.send(.seek(.a, 1))
+        dj.send(.play(.a))
+        let out = try engine.renderOffline(frames: 3 * 44_100)
+        #expect(dj.position(.a) < 1.5)
+        #expect(zip(out, out.dropFirst()).map { abs($0 - $1) }.max()! < 0.01)
+    }
 }

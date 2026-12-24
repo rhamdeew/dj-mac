@@ -77,16 +77,19 @@ struct LibraryTests {
         let id = library.search("deep")[0].id
         library.setBPM(50, for: id)
         library.setBPM(9999, for: id)
+        library.setHotCue(2, 1.5, for: id)
         library.remove([library.search("cafe")[0].id])
 
         let reopened = try Library(path: database)
         #expect(reopened.tracks == library.tracks)
         #expect(reopened.tracks.map(\.bpm) == [50])
         #expect(reopened.tracks[0].bpmSource == .manual)
+        #expect(reopened.tracks[0].hotCues == [2: 1.5])
 
         reopened.redetectBPM([id])
         await reopened.waitForAnalysis()
         #expect(reopened.track(id)?.bpm == 100)
+        #expect(reopened.track(id)?.hotCues == [2: 1.5])
     }
 
     @Test func upgradesOldDatabase() throws {

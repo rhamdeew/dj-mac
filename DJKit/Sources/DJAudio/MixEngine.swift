@@ -118,6 +118,9 @@ public final class MixEngine {
     /// Keeps the original pitch at any speed.
     public func setKeyLock(_ on: Bool, on deck: DeckID) { channels[deck]!.renderer.isKeyLocked = on }
 
+    /// Repeats a range, in seconds. Nil plays on.
+    public func setLoop(_ range: ClosedRange<Double>?, on deck: DeckID) { channels[deck]!.renderer.setLoop(range) }
+
     /// Frees replaced tracks. Call regularly.
     public func collectGarbage() {
         channels.values.forEach { $0.renderer.collectRetired() }

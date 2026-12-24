@@ -113,6 +113,15 @@ public final class Library {
         save([track])
     }
 
+    /// - Parameter seconds: nil clears the slot.
+    public func setHotCue(_ slot: Int, _ seconds: Double?, for id: Track.ID) {
+        guard (0..<Track.hotCueSlots).contains(slot), let index = indexByID[id] else { return }
+        attempt {
+            try store.setHotCue(slot, seconds, for: id)
+            tracks[index].hotCues[slot] = seconds
+        }
+    }
+
     /// Runs detection again, replacing tagged and manual values.
     public func redetectBPM(_ ids: Set<Track.ID>) {
         save(ids.compactMap(track).map {
@@ -188,7 +197,10 @@ public final class Library {
         attempt {
             try store.updateAnalysis(changed)
             for track in changed {
-                if let index = indexByID[track.id] { tracks[index] = track }
+                guard let index = indexByID[track.id] else { continue }
+                let hotCues = tracks[index].hotCues // may have changed while results were waiting
+                tracks[index] = track
+                tracks[index].hotCues = hotCues
             }
         }
     }

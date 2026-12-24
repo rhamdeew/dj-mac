@@ -212,4 +212,112 @@ struct SyncTests {
         dj.send(.setSync(.a, true))
         #expect(dj.syncLeader == nil)
     }
+
+    // MARK: Cues and loops
+
+    @Test(arguments: [true, false]) func loopRepeatsExactly(keyLock: Bool) async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        dj.send(.setKeyLock(.a, keyLock))
+        dj.send(.setTempo(.a, 0.05))
+        dj.send(.play(.a))
+        try render(2.1 / 1.05)
+        dj.send(.toggleLoop(.a)) // 4 beats from 2.0 to 4.0
+        #expect(dj.deck(.a).loop == 2...4)
+        try render(100 / 1.05)
+        #expect(abs(dj.position(.a) - 2.1) < 0.001)
+
+        dj.send(.setLoopBeats(.a, 1)) // 2.0 to 2.5
+        try render(0.6 / 1.05)
+        #expect(abs(dj.position(.a) - 2.2) < 0.001)
+        dj.send(.toggleLoop(.a))
+        try render(1 / 1.05)
+        #expect(abs(dj.position(.a) - 3.2) < 0.001)
+    }
+
+    @Test func shrinkingALoopPullsPlaybackBackInside() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        dj.send(.toggleLoop(.a)) // 0 to 2
+        dj.send(.play(.a))
+        try render(1.7)
+        dj.send(.setLoopBeats(.a, 1))
+        try render(0.01)
+        #expect(dj.position(.a) < 0.5)
+    }
+
+    @Test func seekingOutsideEndsTheLoop() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        dj.send(.toggleLoop(.a))
+        dj.send(.seek(.a, 1))
+        #expect(dj.deck(.a).loop != nil)
+        dj.send(.seek(.a, 10))
+        #expect(dj.deck(.a).loop == nil)
+        dj.send(.seek(.a, 19.5)) // no room for 4 beats
+        dj.send(.toggleLoop(.a))
+        #expect(dj.deck(.a).loop == nil)
+    }
+
+    @Test func loopedDecksStayInSync() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        try await load(.b, bpm: 126, firstBeat: 0.3)
+        dj.send(.play(.a))
+        dj.send(.play(.b))
+        dj.send(.setSync(.b, true))
+        try render(1)
+        dj.send(.toggleLoop(.b))
+        try render(15)
+        #expect(abs(error(.b)) < 0.001)
+    }
+
+    @Test func hotCuesSnapWhilePlayingAndJump() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        dj.send(.play(.a))
+        try render(3.07)
+        dj.send(.hotCue(.a, 1))
+        #expect(dj.track(on: .a)?.hotCues == [1: 3])
+        try render(2)
+        dj.send(.hotCue(.a, 1))
+        try render(0.1)
+        #expect(abs(dj.position(.a) - 3.1) < 0.01)
+        dj.send(.clearHotCue(.a, 1))
+        #expect(dj.track(on: .a)?.hotCues == [:])
+    }
+
+    @Test func hotCueJumpKeepsSyncedDecksInTime() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        try await load(.b, bpm: 120, firstBeat: 0)
+        library.setHotCue(0, 8, for: try #require(dj.track(on: .b)).id)
+        dj.send(.play(.a))
+        dj.send(.play(.b))
+        dj.send(.setSync(.b, true))
+        try render(1.2)
+        dj.send(.hotCue(.b, 0))
+        try render(0.1)
+        #expect(abs(error(.b)) < 0.001)
+        #expect(abs(dj.position(.b) - 8.1) < 0.26)
+    }
+
+    @Test func cueButtonSetsPreviewsAndReturns() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        dj.send(.seek(.a, 2))
+        try render(0.05)
+        dj.send(.cueDown(.a)) // set
+        dj.send(.cueUp(.a))
+        #expect(dj.deck(.a).cuePoint == 2)
+        dj.send(.cueDown(.a)) // preview
+        try render(1)
+        #expect(dj.position(.a) > 2.9)
+        dj.send(.cueUp(.a))
+        try render(0.05)
+        #expect(dj.position(.a) == 2 && !dj.deck(.a).isPlaying)
+
+        dj.send(.cueDown(.a))
+        dj.send(.togglePlay(.a)) // play while previewing keeps going
+        dj.send(.cueUp(.a))
+        try render(1)
+        #expect(dj.deck(.a).isPlaying && dj.position(.a) > 2.9)
+        dj.send(.cueDown(.a)) // return
+        dj.send(.cueUp(.a))
+        try render(0.05)
+        #expect(dj.position(.a) == 2 && !dj.deck(.a).isPlaying)
+    }
 }

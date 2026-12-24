@@ -31,10 +31,10 @@ struct DJMacApp: App {
                         "DJ Mac could not start", systemImage: "exclamationmark.triangle", description: Text(startupError ?? ""))
                 }
             }
-            .frame(minWidth: 940, minHeight: 780)
+            .frame(minWidth: 940, minHeight: 820)
             .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 1160, height: 900)
+        .defaultSize(width: 1160, height: 940)
     }
 
     /// `DJMac -deckA /path/one.mp3 -deckB /path/two.mp3`

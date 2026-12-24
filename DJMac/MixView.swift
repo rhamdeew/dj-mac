@@ -17,7 +17,7 @@ struct MixView: View {
                 mixer
                 DeckView(dj: dj, id: .b, shortcutsEnabled: !isTyping)
             }
-            .frame(height: 376)
+            .frame(height: 420)
             LibraryView(dj: dj, isTyping: $isTyping)
         }
         .padding(12)

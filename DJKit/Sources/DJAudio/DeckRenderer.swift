@@ -36,6 +36,10 @@ final class DeckRenderer: @unchecked Sendable {
     private let publishCount = Atomic<UInt64>(0)
     private let scratching = Atomic<Bool>(false)
     private let keyLock = Atomic<Bool>(false)
+    /// Loop in seconds; no loop when the end is not after the start. `loopCount` is odd while they change.
+    private let loopStart = Atomic<UInt64>(0.0.bitPattern)
+    private let loopEnd = Atomic<UInt64>(0.0.bitPattern)
+    private let loopCount = Atomic<UInt64>(0)
     /// Seconds moved by the hand, not yet picked up by the audio thread.
     private let scratchBits = Atomic<UInt64>(0.0.bitPattern)
     private let nudgeBits = Atomic<UInt64>(0.0.bitPattern)
@@ -62,6 +66,9 @@ final class DeckRenderer: @unchecked Sendable {
     /// The earlier read position, fading out after a splice.
     private var fadingPosition = 0.0
     private var fadeLeft = 0
+    private var renderLoop = (start: 0.0, end: 0.0)
+    /// True once playback is inside the loop. Playing past a loop without entering it does not jump back.
+    private var isInLoop = false
 
     init(outputRate: Double) {
         self.outputRate = outputRate
@@ -83,6 +90,14 @@ final class DeckRenderer: @unchecked Sendable {
     var isKeyLocked: Bool {
         get { keyLock.load(ordering: .relaxed) }
         set { keyLock.store(newValue, ordering: .relaxed) }
+    }
+
+    /// Repeats a range, in seconds. Nil plays on.
+    func setLoop(_ range: ClosedRange<Double>?) {
+        loopCount.wrappingAdd(1, ordering: .sequentiallyConsistent)
+        loopStart.store((range?.lowerBound ?? 0).bitPattern, ordering: .sequentiallyConsistent)
+        loopEnd.store((range?.upperBound ?? 0).bitPattern, ordering: .sequentiallyConsistent)
+        loopCount.wrappingAdd(1, ordering: .sequentiallyConsistent)
     }
 
     /// Seconds into the track. A seek not yet picked up counts as done.
@@ -141,6 +156,7 @@ final class DeckRenderer: @unchecked Sendable {
     func setTrack(_ track: LoadedTrack) {
         isPlaying = false
         isScratching = false
+        setLoop(nil)
         nudgeBits.store(0.0.bitPattern, ordering: .releasing)
         jumpBits.store(0.0.bitPattern, ordering: .releasing)
         if let loaded { retired.append(loaded) }
@@ -187,6 +203,7 @@ final class DeckRenderer: @unchecked Sendable {
             jumpLeft = 0
             renderReadPosition = 0
             fadeLeft = 0
+            isInLoop = false
         }
 
         var isPlaying = playing.load(ordering: .acquiring)
@@ -206,6 +223,7 @@ final class DeckRenderer: @unchecked Sendable {
         if isScratching {
             if !wasScratching {
                 target = position / track.sampleRate
+                isInLoop = false
                 if !isPlaying { velocity = 0 }
             }
             target += Double(bitPattern: scratchBits.exchange(0.0.bitPattern, ordering: .acquiringAndReleasing))
@@ -221,6 +239,15 @@ final class DeckRenderer: @unchecked Sendable {
         var readPosition = renderReadPosition
         let fadeLength = Int(Self.spliceSeconds * outputRate)
         let maxDrift = Self.maxDrift * track.sampleRate
+
+        // If the loop is being changed right now, keep the last one for this block.
+        let loopVersion = loopCount.load(ordering: .sequentiallyConsistent)
+        let newLoop = (start: Double(bitPattern: loopStart.load(ordering: .sequentiallyConsistent)) * track.sampleRate,
+                       end: Double(bitPattern: loopEnd.load(ordering: .sequentiallyConsistent)) * track.sampleRate)
+        if loopVersion % 2 == 0, loopVersion == loopCount.load(ordering: .sequentiallyConsistent) { renderLoop = newLoop }
+        let loop = renderLoop
+        let loopLength = loop.end - loop.start
+        if loopLength <= 0 { isInLoop = false }
 
         let ramp = Float(1 / (Self.rampSeconds * outputRate))
         let end = Double(track.frames)
@@ -305,6 +332,18 @@ final class DeckRenderer: @unchecked Sendable {
                 right[i] = 0
             }
             position = min(max(position + velocity * framesPerStep, 0), end)
+            if loopLength > 0, !isScratching {
+                if position >= loop.start, position < loop.end {
+                    isInLoop = true
+                } else if isInLoop, position >= loop.end {
+                    // Exact to the sample, so loops stay in time however long they run.
+                    let back = ((position - loop.start) / loopLength).rounded(.down) * loopLength
+                    position -= back
+                    fadingPosition = readPosition + (useLock ? framesPerStep : velocity * framesPerStep)
+                    fadeLeft = fadeLength
+                    readPosition -= back
+                }
+            }
             if useLock, gain > 0 {
                 let drift = position - readPosition
                 // Near original speed, close the gap by an inaudible speed change instead of splicing.

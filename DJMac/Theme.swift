@@ -8,6 +8,12 @@ enum Theme {
     static let cap = Color(red: 0.80, green: 0.80, blue: 0.82)
 }
 
+/// Hot cue colours, by slot.
+let cueColors = [
+    Color(red: 0.95, green: 0.32, blue: 0.38), Color(red: 0.40, green: 0.85, blue: 0.45),
+    Color(red: 0.72, green: 0.50, blue: 1.0), Color(red: 1.0, green: 0.88, blue: 0.30),
+]
+
 extension DeckID {
     var label: String { rawValue.uppercased() }
     var color: Color {

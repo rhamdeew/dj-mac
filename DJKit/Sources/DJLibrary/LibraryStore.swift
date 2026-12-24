@@ -38,6 +38,14 @@ final class LibraryStore {
                 first_beat REAL
             )
             """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS hot_cues (
+                track_id INTEGER NOT NULL,
+                slot INTEGER NOT NULL,
+                seconds REAL NOT NULL,
+                PRIMARY KEY (track_id, slot)
+            )
+            """)
         // Libraries from before beat grids: add the column and analyze every track again.
         var columns: Set<String> = []
         try run("SELECT name FROM pragma_table_info('tracks')") { columns.insert(String(cString: sqlite3_column_text($0, 0))) }
@@ -52,16 +60,22 @@ final class LibraryStore {
     deinit { sqlite3_close(db) }
 
     func all() throws -> [Track] {
+        var cues: [Track.ID: [Int: Double]] = [:]
+        try run("SELECT track_id, slot, seconds FROM hot_cues") { row in
+            cues[sqlite3_column_int64(row, 0), default: [:]][Int(sqlite3_column_int64(row, 1))] = sqlite3_column_double(row, 2)
+        }
         var tracks: [Track] = []
         try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat FROM tracks") { row in
             func text(_ column: Int32) -> String { sqlite3_column_text(row, column).map { String(cString: $0) } ?? "" }
-            tracks.append(Track(
+            var track = Track(
                 id: sqlite3_column_int64(row, 0), url: URL(filePath: text(1)),
                 title: text(2), artist: text(3), album: text(4), duration: sqlite3_column_double(row, 5),
                 bpm: sqlite3_column_type(row, 6) == SQLITE_NULL ? nil : sqlite3_column_double(row, 6),
                 bpmSource: BPMSource(rawValue: text(7)),
                 firstBeat: sqlite3_column_type(row, 9) == SQLITE_NULL ? nil : sqlite3_column_double(row, 9),
-                isAnalyzed: sqlite3_column_int(row, 8) != 0))
+                isAnalyzed: sqlite3_column_int(row, 8) != 0)
+            track.hotCues = cues[track.id] ?? [:]
+            tracks.append(track)
         }
         return tracks
     }
@@ -93,9 +107,22 @@ final class LibraryStore {
         }
     }
 
+    /// - Parameter seconds: nil clears the slot.
+    func setHotCue(_ slot: Int, _ seconds: Double?, for id: Track.ID) throws {
+        if let seconds {
+            try run("INSERT OR REPLACE INTO hot_cues (track_id, slot, seconds) VALUES (?, ?, ?)",
+                    [.int(id), .int(Int64(slot)), .double(seconds)])
+        } else {
+            try run("DELETE FROM hot_cues WHERE track_id = ? AND slot = ?", [.int(id), .int(Int64(slot))])
+        }
+    }
+
     func delete(_ ids: Set<Track.ID>) throws {
         try transaction {
-            for id in ids { try run("DELETE FROM tracks WHERE id = ?", [.int(id)]) }
+            for id in ids {
+                try run("DELETE FROM tracks WHERE id = ?", [.int(id)])
+                try run("DELETE FROM hot_cues WHERE track_id = ?", [.int(id)])
+            }
         }
     }
 

@@ -16,6 +16,11 @@ public struct DeckState: Sendable, Equatable {
     /// Reach of the tempo fader in each direction. Sync widens it when it needs to.
     public var tempoRange = DJController.tempoRanges[0]
     public var isKeyLocked = true
+    /// Seconds. Where the Cue button returns to.
+    public var cuePoint = 0.0
+    public var loopBeats = 4.0
+    /// The running loop, in seconds.
+    public var loop: ClosedRange<Double>?
     public var volume = 1.0
     public var eq: [EQBand: Double] = [.low: 0, .mid: 0, .high: 0]
     public var error: String?
@@ -27,6 +32,7 @@ public struct DeckState: Sendable, Equatable {
 @MainActor
 @Observable
 public final class DJController {
+    public nonisolated static let loopLengths = [0.5, 1, 2, 4, 8, 16, 32]
     public nonisolated static let tempoRanges = [0.08, 0.16, 0.5]
 
     public private(set) var decks: [DeckID: DeckState] = [.a: DeckState(), .b: DeckState()]
@@ -57,6 +63,8 @@ public final class DJController {
     /// How far deck B runs ahead of the beat by the user's choice, in seconds.
     @ObservationIgnored private var syncOffset = 0.0
     @ObservationIgnored private var adoptsOffset = false
+    /// Decks playing only while the Cue button is held.
+    @ObservationIgnored private var previewing: Set<DeckID> = []
     @ObservationIgnored private var scratching: Set<DeckID> = []
     @ObservationIgnored private var taps: [DeckID: [ContinuousClock.Instant]] = [:]
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
@@ -96,7 +104,10 @@ public final class DJController {
         return idle.first { !deck($0).isLoaded } ?? idle.first
     }
 
-    public func beatGrid(_ id: DeckID) -> BeatGrid? { deck(id).url.flatMap(library.track(at:))?.beatGrid }
+    /// The library entry of the loaded track.
+    public func track(on id: DeckID) -> Track? { deck(id).url.flatMap(library.track(at:)) }
+
+    public func beatGrid(_ id: DeckID) -> BeatGrid? { track(on: id)?.beatGrid }
 
     /// Position in seconds, as of the last audio buffer. Not observable.
     public func position(_ id: DeckID) -> Double { engine.position(id) }
@@ -115,10 +126,23 @@ public final class DJController {
         case let .pause(deck):
             setPlaying(false, deck)
         case let .togglePlay(deck):
-            setPlaying(!engine.isPlaying(deck), deck)
+            // Play during a cue preview keeps the track running.
+            setPlaying(!engine.isPlaying(deck) || previewing.contains(deck), deck)
         case let .seek(deck, seconds):
             guard decks[deck]!.isLoaded, seconds.isFinite else { return }
-            engine.seek(deck, to: seconds.clamped(to: 0...decks[deck]!.duration))
+            jump(deck, to: seconds)
+        case let .cueDown(deck):
+            cueDown(deck)
+        case let .cueUp(deck):
+            cueUp(deck)
+        case let .hotCue(deck, slot):
+            hotCue(slot, on: deck)
+        case let .clearHotCue(deck, slot):
+            if let track = track(on: deck) { library.setHotCue(slot, nil, for: track.id) }
+        case let .toggleLoop(deck):
+            toggleLoop(deck)
+        case let .setLoopBeats(deck, beats):
+            setLoopBeats(beats, on: deck)
         case let .nudge(deck, seconds):
             guard decks[deck]!.isLoaded, seconds.isFinite else { return }
             engine.nudge(deck, by: seconds)
@@ -188,6 +212,85 @@ public final class DJController {
         advanceBlend()
         followTempo()
         keepBeatsAligned()
+    }
+
+    // MARK: Cues and loops
+
+    private func jump(_ deck: DeckID, to seconds: Double) {
+        let target = seconds.clamped(to: 0...decks[deck]!.duration)
+        if let loop = decks[deck]!.loop, !loop.contains(target) { setLoop(nil, on: deck) }
+        engine.seek(deck, to: target)
+    }
+
+    private func nearestBeat(_ deck: DeckID, to seconds: Double) -> Double? {
+        guard let grid = beatGrid(deck) else { return nil }
+        let period = 60 / grid.bpm
+        let beat = grid.firstBeat + ((seconds - grid.firstBeat) / period).rounded() * period
+        return beat < 0 ? beat + period : beat
+    }
+
+    private func cueDown(_ deck: DeckID) {
+        guard decks[deck]!.isLoaded else { return }
+        let cue = decks[deck]!.cuePoint
+        if engine.isPlaying(deck) {
+            setPlaying(false, deck)
+            jump(deck, to: cue)
+        } else if abs(engine.position(deck) - cue) < 0.005 {
+            setPlaying(true, deck)
+            previewing.insert(deck)
+        } else {
+            decks[deck]!.cuePoint = engine.position(deck)
+        }
+    }
+
+    private func cueUp(_ deck: DeckID) {
+        guard previewing.contains(deck) else { return }
+        setPlaying(false, deck)
+        jump(deck, to: decks[deck]!.cuePoint)
+    }
+
+    private func hotCue(_ slot: Int, on deck: DeckID) {
+        guard let track = track(on: deck) else { return }
+        let position = engine.position(deck)
+        guard let cue = track.hotCues[slot] else {
+            // Nobody hits the beat exactly while the track runs, so snap to it.
+            let point = engine.isPlaying(deck) ? nearestBeat(deck, to: position) ?? position : position
+            return library.setHotCue(slot, point, for: track.id)
+        }
+        if let loop = decks[deck]!.loop, !loop.contains(cue) { setLoop(nil, on: deck) }
+        if sync != nil, engine.isPlaying(deck), engine.isPlaying(deck.other),
+           let error = beatError(deck, position: cue, otherPosition: engine.position(deck.other)) {
+            // Land beside the cue by less than half a beat, so the decks stay in time.
+            engine.jump(deck, by: cue + error + (deck == .b ? syncOffset : -syncOffset) - position)
+            syncResumes = .now + .milliseconds(150)
+        } else {
+            engine.seek(deck, to: cue)
+        }
+    }
+
+    private func setLoop(_ range: ClosedRange<Double>?, on deck: DeckID) {
+        decks[deck]!.loop = range
+        engine.setLoop(range, on: deck)
+    }
+
+    private func toggleLoop(_ deck: DeckID) {
+        guard decks[deck]!.loop == nil else { return setLoop(nil, on: deck) }
+        guard let start = nearestBeat(deck, to: engine.position(deck)) else { return }
+        startLoop(at: start, on: deck)
+    }
+
+    private func setLoopBeats(_ beats: Double, on deck: DeckID) {
+        guard Self.loopLengths.contains(beats) else { return }
+        decks[deck]!.loopBeats = beats
+        if let loop = decks[deck]!.loop { startLoop(at: loop.lowerBound, on: deck) }
+    }
+
+    private func startLoop(at start: Double, on deck: DeckID) {
+        guard let grid = beatGrid(deck) else { return }
+        let end = start + decks[deck]!.loopBeats * 60 / grid.bpm
+        // A loop reaching past the end of the track would stop instead of repeating.
+        guard end < decks[deck]!.duration else { return setLoop(nil, on: deck) }
+        setLoop(start...end, on: deck)
     }
 
     // MARK: Sync
@@ -339,7 +442,9 @@ public final class DJController {
     /// Restores beat alignment after seeks, scratches, tempo changes or beat grid edits.
     private func keepBeatsAligned() {
         guard let leader = sync?.leader, scratching.isEmpty, ContinuousClock.now >= syncResumes,
-              engine.isPlaying(.a), engine.isPlaying(.b) else { return }
+              engine.isPlaying(.a), engine.isPlaying(.b),
+              // Loops shorter than a beat are off the grid on purpose.
+              !decks.values.contains(where: { $0.loop != nil && $0.loopBeats < 1 }) else { return }
         // Correct the deck that is heard less.
         let deck = share(of: leader) > 0.5 - 0.01 ? leader.other : leader
         guard let error = beatError(
@@ -375,6 +480,7 @@ public final class DJController {
     private func setPlaying(_ playing: Bool, _ deck: DeckID) {
         let state = decks[deck]!
         guard state.isLoaded else { return }
+        previewing.remove(deck)
         if playing, engine.position(deck) >= state.duration - 0.001 { engine.seek(deck, to: 0) }
         // A deck joining a synced pair starts on the beat.
         if playing, !engine.isPlaying(deck), engine.isPlaying(deck.other), sync != nil { align(deck) }
@@ -399,6 +505,9 @@ public final class DJController {
                 }
                 engine.setTrack(track, on: deck)
                 taps[deck] = nil
+                previewing.remove(deck)
+                decks[deck]!.cuePoint = 0
+                decks[deck]!.loop = nil
                 scratching.remove(deck)
                 fitTempoRange(deck, to: decks[deck]!.tempo)
                 decks[deck]!.url = url

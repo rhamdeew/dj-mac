@@ -19,6 +19,7 @@ struct DeckView: View {
                 header(deck)
                 WaveformView(
                     overview: deck.overview, duration: deck.duration, tint: id.color,
+                    hotCues: dj.track(on: id)?.hotCues ?? [:], loop: deck.loop,
                     position: { dj.displayPosition(id) }, onSeek: { dj.send(.seek(id, $0)) })
                     .frame(height: 44)
                     .overlay {
@@ -26,6 +27,7 @@ struct DeckView: View {
                             Text("Drop an audio file here").foregroundStyle(.secondary)
                         }
                     }
+                CueLoopRow(dj: dj, id: id, shortcutsEnabled: shortcutsEnabled)
                 HStack(alignment: .bottom, spacing: 16) {
                     transport(deck)
                     JogWheel(dj: dj, id: id)

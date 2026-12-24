@@ -21,8 +21,12 @@ public struct Track: Identifiable, Sendable, Equatable {
     public internal(set) var bpmSource: BPMSource?
     /// Seconds to the first beat of a bar.
     public internal(set) var firstBeat: Double?
+    /// Saved positions in seconds, by slot (0..<`hotCueSlots`).
+    public internal(set) var hotCues: [Int: Double] = [:]
     /// True once detection has run, even if it found nothing.
     public internal(set) var isAnalyzed: Bool
+
+    public static let hotCueSlots = 4
 
     let searchKey: String
 

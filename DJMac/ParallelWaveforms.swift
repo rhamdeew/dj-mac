@@ -53,6 +53,7 @@ private struct ScrollingWaveform: View {
     var body: some View {
         let deck = dj.deck(id)
         let grid = dj.beatGrid(id)
+        let hotCues = dj.track(on: id)?.hotCues ?? [:]
         // Track seconds per second heard. Scaling by it makes equal BPMs equally spaced.
         let speed = 1 + deck.tempo
         GeometryReader { geo in
@@ -61,10 +62,25 @@ private struct ScrollingWaveform: View {
                 Canvas { context, size in
                     guard deck.isLoaded else { return }
                     let secondsPerPoint = span * speed / size.width
+                    func x(_ seconds: Double) -> CGFloat { size.width / 2 + (seconds - position) / secondsPerPoint }
+                    if let loop = deck.loop {
+                        context.fill(
+                            Path(CGRect(x: x(loop.lowerBound), y: 0,
+                                        width: x(loop.upperBound) - x(loop.lowerBound), height: size.height)),
+                            with: .color(id.color.opacity(0.25)))
+                    }
                     draw(deck.waveform, position: position, secondsPerPoint: secondsPerPoint, in: context, size: size)
                     if let grid {
                         draw(grid, duration: deck.duration, position: position,
                              secondsPerPoint: secondsPerPoint, in: context, size: size)
+                    }
+                    for (slot, seconds) in hotCues where abs(x(seconds) - size.width / 2) < size.width / 2 + 20 {
+                        context.fill(Path(CGRect(x: x(seconds) - 1, y: 0, width: 2, height: size.height)),
+                                     with: .color(cueColors[slot]))
+                        let tag = CGRect(x: x(seconds), y: size.height - 16, width: 14, height: 16)
+                        context.fill(Path(tag), with: .color(cueColors[slot]))
+                        context.draw(Text("\(slot + 1)").font(.system(size: 11, weight: .bold)).foregroundStyle(.black),
+                                     at: CGPoint(x: tag.midX, y: tag.midY))
                     }
                 }
             }

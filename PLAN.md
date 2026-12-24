@@ -8,7 +8,7 @@
    - [x] Sync: match tempo and beat position to the deck being heard
      - [x] Tempo blend: fading over glides to the next track's original speed (like djay "Blend Tempo", Pioneer "Smart Fader")
    - [x] Key lock: keep pitch when tempo changes
-   - [ ] Cue points (saved per track) and beat loops
+   - [x] Cue points (saved per track) and beat loops
    - [ ] Effects: filter, echo, reverb, flanger
    - [ ] Two outputs: main mix and headphones on separate devices (e.g. Mac speakers + earphones)
      - Pick a device for each; keep playing if one is unplugged

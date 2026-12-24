@@ -5,6 +5,8 @@ struct WaveformView: View {
     let overview: [Float]
     let duration: Double
     let tint: Color
+    let hotCues: [Int: Double]
+    let loop: ClosedRange<Double>?
     let position: () -> Double
     let onSeek: (Double) -> Void
 
@@ -12,6 +14,17 @@ struct WaveformView: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 WaveformShape(peaks: overview).fill(tint.opacity(0.35))
+                if duration > 0 {
+                    if let loop {
+                        Rectangle().fill(.white.opacity(0.3))
+                            .frame(width: max((loop.upperBound - loop.lowerBound) / duration * geo.size.width, 2))
+                            .offset(x: loop.lowerBound / duration * geo.size.width)
+                    }
+                    ForEach(hotCues.sorted { $0.key < $1.key }, id: \.key) { slot, seconds in
+                        Rectangle().fill(cueColors[slot]).frame(width: 3)
+                            .offset(x: seconds / duration * geo.size.width - 1.5)
+                    }
+                }
                 TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
                     let x = duration > 0 ? position() / duration * geo.size.width : 0
                     ZStack(alignment: .leading) {
