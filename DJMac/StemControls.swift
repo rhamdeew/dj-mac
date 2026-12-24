@@ -10,14 +10,14 @@ struct StemControls: View {
         let deck = dj.deck(id)
         if deck.isSeparating {
             ProgressView().controlSize(.small)
-            Text("Separating…").font(.caption)
+            Text("Preparing…").font(.caption)
             Spacer()
             Button("Cancel") { dj.cancelSeparation(id) }.controlSize(.small)
         } else if deck.stemGains.isEmpty {
-            Button(deck.separationError == nil ? "Separate stems" : "Retry") { dj.separateStems(id) }
+            Button(deck.separationError == nil ? "Prepare stems" : "Retry") { dj.separateStems(id) }
                 .controlSize(.small)
                 .disabled(!deck.isLoaded || deck.isLoading)
-                .help("Separate vocals, drums, bass and other instruments locally for this deck.")
+                .help("Load cached stems or separate this track locally if needed.")
             if let error = deck.separationError {
                 Text(error).font(.caption).lineLimit(1).foregroundStyle(.red).help(error)
             }

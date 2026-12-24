@@ -50,11 +50,13 @@ open DerivedData/Build/Products/Release/DJMac.app
 
 ## Separate a track
 
-1. Click **Stems** beside **REC** in the toolbar. This is off at every launch. Load a track and click **Separate stems** on the desired deck.
+1. Click **Stems** beside **REC** in the toolbar. This is off at every launch. Load a track and click **Prepare stems** on the desired deck.
 2. Keep mixing while the local worker runs. Click **Cancel** to stop preparation. Loading another track cancels it too.
 3. Click a part to mute or restore it, drag vertically to adjust its level, or right-click to solo it or restore all parts.
 
-Preparing stems leaves automix running. Changing a stem level takes over the mix. Switching **Stems** off cancels preparation on both decks, restores the original mix and releases the parts. Loading a new track also releases that deck's parts. At 44.1 kHz they add about 64 MB per minute of stereo audio, plus temporary working space during separation. The original file stays untouched.
+Preparing stems leaves automix running. Changing a stem level takes over the mix. Switching **Stems** off cancels preparation on both decks, restores the original mix and releases the parts from memory. Loading a new track also releases that deck's parts. The original file stays untouched.
+
+**Prepare stems** checks the decoded audio against completed results in `~/Library/Caches/DJMac/Stems`. The same audio can be reused on either deck and after relaunch. The cache holds up to 4 GiB, about 64 MB per minute at 44.1 kHz. Older, less recently used results are evicted first. macOS may also clear cached files. Quitting cancels unfinished work and removes scratch files. The next launch cleans up abandoned jobs after a crash.
 
 ### One-time setup for a new checkout
 

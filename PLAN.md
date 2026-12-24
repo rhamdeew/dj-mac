@@ -49,3 +49,4 @@ Later: streaming services, Serato/djay import, more than two decks.
 5. [x] Separate stems for independent vocal, drum, bass and other instrument mixing.
    - Stems starts off each launch. Enable it beside REC, then prepare the loaded track locally with Demucs on either deck.
    - Click to mute, drag vertically to adjust level, or right-click to solo or restore all parts.
+   - [x] Cache completed stems across sessions, stop workers on quit and clean up interrupted jobs.

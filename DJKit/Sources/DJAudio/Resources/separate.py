@@ -1,6 +1,26 @@
 """Local Demucs worker. Input and output use planar stereo Float32 at the deck's sample rate."""
+import os
 import sys
+import threading
+import time
 from pathlib import Path
+
+def watch_parent(parent, folder):
+    # Quit even after an abrupt app exit, including during model loading.
+    while os.getppid() == parent:
+        time.sleep(0.5)
+    try:
+        if folder.name.startswith(f"work-{parent}-"):
+            for name in ("input.f32", "parts.f32", "worker.log"):
+                (folder / name).unlink(missing_ok=True)
+            folder.rmdir()
+    finally:
+        os._exit(1)
+
+
+if __name__ == "__main__":
+    threading.Thread(target=watch_parent, args=(int(sys.argv[3]), Path(sys.argv[1])), daemon=True).start()
+
 
 import numpy as np
 import torch

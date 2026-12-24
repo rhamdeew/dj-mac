@@ -105,7 +105,10 @@ public final class DJController {
     @ObservationIgnored private var scratching: Set<DeckID> = []
     @ObservationIgnored private var taps: [DeckID: [ContinuousClock.Instant]] = [:]
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var separations: [DeckID: Task<Void, Never>] = [:]
+    private let stemCache: StemCache
+    @ObservationIgnored private var separations: [DeckID: UUID] = [:]
+    // Keep cancelled jobs until their subprocess exits and their scratch files are gone.
+    @ObservationIgnored private var stemJobs: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
     /// Selected rows of the library list.
@@ -118,7 +121,8 @@ public final class DJController {
     @ObservationIgnored public private(set) lazy var autoMixer = AutoMixer(dj: self)
 
     /// - Parameter settings: where output choices are remembered, if anywhere.
-    public init(engine: MixEngine, library: Library, settings: UserDefaults? = nil) {
+    public init(engine: MixEngine, library: Library, settings: UserDefaults? = nil, stemCache: StemCache = .standard) {
+        self.stemCache = stemCache
         self.settings = settings
         self.engine = engine
         self.library = library
@@ -717,10 +721,14 @@ public final class DJController {
               let source = engine.source(on: deck) else { return }
         decks[deck]!.isSeparating = true
         decks[deck]!.separationError = nil
-        let work = Task.detached(priority: .utility) { try await source.separatingStems() }
-        separations[deck] = Task { [weak self] in
+        let id = UUID()
+        separations[deck] = id
+        let work = Task.detached(priority: .utility) { [stemCache] in try await source.separatingStems(cache: stemCache) }
+        stemJobs[id] = Task { [weak self] in
             let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
-            guard !Task.isCancelled, let self else { return }
+            guard let self else { return }
+            self.stemJobs[id] = nil
+            guard !Task.isCancelled, self.separations[deck] == id else { return }
             self.separations[deck] = nil
             self.decks[deck]!.isSeparating = false
             switch result {
@@ -735,11 +743,20 @@ public final class DJController {
     }
 
     public func cancelSeparation(_ deck: DeckID) {
-        separations.removeValue(forKey: deck)?.cancel()
+        if let id = separations.removeValue(forKey: deck) { stemJobs[id]?.cancel() }
         decks[deck]!.isSeparating = false
     }
 
-    func waitForSeparation(_ deck: DeckID) async { await separations[deck]?.value }
+    func waitForSeparation(_ deck: DeckID) async {
+        if let id = separations[deck] { await stemJobs[id]?.value }
+    }
+
+    public var hasPendingStemJobs: Bool { !stemJobs.isEmpty }
+
+    public func shutdownStems() async {
+        setStemsEnabled(false)
+        for job in stemJobs.values { await job.value }
+    }
 
     private func load(_ url: URL, on deck: DeckID) {
         cancelSeparation(deck)

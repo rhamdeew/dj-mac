@@ -57,15 +57,17 @@ extension LoadedTrack {
     }
 
     /// The caller runs this off the main actor. No audio leaves the machine.
-    public func separatingStems() async throws -> LoadedTrack {
+    public func separatingStems(cache: StemCache = .standard) async throws -> LoadedTrack {
+        let file = try cache.file(for: self)
+        if let stems = try cache.read(file, frames: header.pointee.frames) {
+            return LoadedTrack(original: self, stems: stems)
+        }
         let python = Self.workerPython
         guard FileManager.default.isExecutableFile(atPath: python.path),
               let script = Bundle.module.url(forResource: "separate", withExtension: "py") else {
             throw SeparationError.missingWorker
         }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "DJMac-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        let folder = try cache.beginWork()
         defer { try? FileManager.default.removeItem(at: folder) }
         let input = folder.appending(path: "input.f32")
         let track = header.pointee
@@ -73,7 +75,7 @@ extension LoadedTrack {
         try writeInput(to: input)
         let process = Process()
         process.executableURL = python
-        process.arguments = ["-I", script.path, folder.path, String(Int(track.sampleRate))]
+        process.arguments = ["-I", script.path, folder.path, String(Int(track.sampleRate)), String(getpid())]
         process.environment = ProcessInfo.processInfo.environment.merging(
             ["HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "OMP_NUM_THREADS": "2"]
         ) { _, new in new }
@@ -97,7 +99,12 @@ extension LoadedTrack {
             let reason = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").last
             throw SeparationError.failed(reason.map { String($0.prefix(240)) } ?? "Check the offline model installation.")
         }
-        let stems = try StemSamples(file: folder.appending(path: "parts.f32"), frames: track.frames)
+        let output = folder.appending(path: "parts.f32")
+        let stems = try StemSamples(file: output, frames: track.frames)
+        try Task.checkCancellation()
+        // The current deck can still use the samples if caching fails.
+        do { try cache.publish(output, as: file) }
+        catch { NSLog("Could not cache stems: %@", error.localizedDescription) }
         return LoadedTrack(original: self, stems: stems)
     }
 
@@ -107,8 +114,12 @@ extension LoadedTrack {
         defer { try? handle.close() }
         let source = header.pointee
         for channel in [source.left, source.right] {
-            let data = Data(bytesNoCopy: channel, count: source.frames * MemoryLayout<Float>.stride, deallocator: .none)
-            try handle.write(contentsOf: data)
+            for offset in stride(from: 0, to: source.frames, by: 262_144) {
+                try Task.checkCancellation()
+                let count = min(262_144, source.frames - offset)
+                let bytes = Data(bytesNoCopy: channel + offset, count: count * MemoryLayout<Float>.stride, deallocator: .none)
+                try handle.write(contentsOf: bytes)
+            }
         }
     }
 }

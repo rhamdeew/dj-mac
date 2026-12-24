@@ -7,6 +7,7 @@ import SwiftUI
 
 @main
 struct DJMacApp: App {
+    @NSApplicationDelegateAdaptor(QuitDelegate.self) private var quitDelegate
     @State private var dj: DJController?
     @State private var hub: ControllerHub?
     @State private var agents: AgentServer?
@@ -31,6 +32,8 @@ struct DJMacApp: App {
             Group {
                 if let dj, let hub {
                     MixView(dj: dj).toolbar { OutputToolbar(dj: dj, hub: hub) }.onAppear {
+                        quitDelegate.dj = dj
+                        Task.detached(priority: .utility) { StemCache.standard.cleanInterruptedJobs() }
                         dj.start()
                         hub.start()
                         startAgents()
@@ -72,5 +75,20 @@ struct DJMacApp: App {
                 dj.send(.load(deck, URL(filePath: path)))
             }
         }
+    }
+}
+
+/// Keep the main run loop alive while the worker is terminating and its temporary files are removed.
+@MainActor
+private final class QuitDelegate: NSObject, NSApplicationDelegate {
+    weak var dj: DJController?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let dj, dj.hasPendingStemJobs else { return .terminateNow }
+        Task {
+            await dj.shutdownStems()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
