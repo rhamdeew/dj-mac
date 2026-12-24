@@ -12,6 +12,7 @@ public struct DeckState: Sendable, Equatable {
     public var waveform = WaveformDetail()
     public var isLoading = false
     public var isPlaying = false
+    public var isReversing = false
     public var tempo = 0.0
     /// Reach of the tempo fader in each direction. Sync widens it when it needs to.
     public var tempoRange = DJController.tempoRanges[0]
@@ -158,6 +159,8 @@ public final class DJController {
             load(url, on: deck)
         case let .play(deck):
             setPlaying(true, deck)
+        case let .slipReverse(deck, beats):
+            engine.slipReverse(deck, seconds: beats * 60 / (currentBPM(deck) ?? 120))
         case let .pause(deck):
             setPlaying(false, deck)
         case let .togglePlay(deck):
@@ -292,6 +295,8 @@ public final class DJController {
         for deck in DeckID.allCases {
             engine.setBeatLength(60 / (currentBPM(deck) ?? 120), on: deck)
             let playing = engine.isPlaying(deck)
+            let reversing = engine.isReversing(deck)
+            if decks[deck]!.isReversing != reversing { decks[deck]!.isReversing = reversing }
             if decks[deck]!.isPlaying != playing { decks[deck]!.isPlaying = playing }
         }
         autoMixer.tick()

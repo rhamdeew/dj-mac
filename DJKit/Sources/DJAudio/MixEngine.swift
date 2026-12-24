@@ -251,6 +251,8 @@ public final class MixEngine {
     }
 
     public func isPlaying(_ deck: DeckID) -> Bool { channels[deck]!.renderer.isPlaying }
+    public func isReversing(_ deck: DeckID) -> Bool { channels[deck]!.renderer.isReversing }
+    public func slipReverse(_ deck: DeckID, seconds: Double) { channels[deck]!.renderer.slipReverse(seconds: seconds) }
 
     public func position(_ deck: DeckID) -> Double { channels[deck]!.renderer.position }
 

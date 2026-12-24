@@ -95,6 +95,20 @@ struct EffectsTests {
         #expect(abs(rms(try render(0.5).suffix(4410)) - 0.177) < 0.005)
     }
 
+    @Test func slipReverseReadsBackwardsAndReturnsOnTime() async throws {
+        try await play { time in
+            let pulse = (0.65..<0.7).contains(time) || (1.55..<1.6).contains(time)
+            return pulse ? Float(0.3 * sin(2 * .pi * 400 * time)) : 0
+        }
+        _ = try render(1)
+        dj.send(.slipReverse(.a, beats: 1)) // no grid, one beat lasts 0.5 seconds
+        let out = try render(0.75)
+        #expect(level(out, 0.1, 0.25) < 0.001)
+        #expect(level(out, 0.31, 0.34) > 0.1)
+        #expect(level(out, 0.56, 0.59) > 0.1)
+        #expect(abs(dj.position(.a) - 1.75) < 0.001)
+    }
+
     @Test func switchingEffectsDoesNotClick() async throws {
         try await play(sine(100))
         var out = try render(0.3)

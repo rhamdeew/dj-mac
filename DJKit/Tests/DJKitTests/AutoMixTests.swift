@@ -199,7 +199,7 @@ struct AutoMixTests {
     }
 
     @Test func accentsFollowPhrasesEvenOnTheLastTrack() async throws {
-        let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 86)
+        let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 118)
         dj.perform(.setEffectAmount(.a, 0.65))
         try mixer.add(MixStep(trackID: id, entryAt: 0.3))
         try await run(upTo: 1) { mixer.queue.isEmpty }
@@ -220,9 +220,14 @@ struct AutoMixTests {
         #expect(dj.deck(.a).filter > 0.25)
         try await at(48.3)
         #expect(dj.deck(.a).filter == 0)
-        try await at(79.3)
+        try await at(79.5)
+        try await run(upTo: 0.4)
+        #expect(dj.deck(.a).isReversing)
+        try await run(upTo: 0.5)
+        #expect(!dj.deck(.a).isReversing)
+        try await at(111.3)
         #expect(dj.deck(.a).effects == [.echo])
-        try await at(80.3)
+        try await at(112.3)
         #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.65)
     }
 

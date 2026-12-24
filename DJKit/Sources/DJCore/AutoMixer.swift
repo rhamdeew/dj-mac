@@ -102,13 +102,13 @@ public final class AutoMixer {
     @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double)?
     @ObservationIgnored private var lastStyle: MixStyle?
     private enum Accent: CaseIterable {
-        case flanger, filter, echo
+        case flanger, filter, reverse, echo
 
-        var beats: Double { self == .echo ? 2 : 8 }
+        var beats: Double { self == .reverse ? 1 : self == .echo ? 2 : 8 }
         var effect: Effect? {
             switch self {
             case .flanger: .flanger
-            case .filter: nil
+            case .filter, .reverse: nil
             case .echo: .echo
             }
         }
@@ -117,6 +117,7 @@ public final class AutoMixer {
             switch self {
             case .flanger: 0.38 * min(1, (8 - left) / 2, left / 2)
             case .filter: 0.32 * min((8 - left) / 6, left / 2)
+            case .reverse: 0
             case .echo: 0.30 * min(1, (2 - left) * 2)
             }
         }
@@ -286,6 +287,9 @@ public final class AutoMixer {
                   state.effects.isEmpty, state.filter == 0 else { return }
             accent = (deck, kind, state.effectAmount, depth)
             nextAccent = (nextAccent + 1) % Accent.allCases.count
+            if kind == .reverse {
+                dj.perform(.slipReverse(deck, beats: left))
+            }
             if let effect = kind.effect {
                 dj.perform(.setEffectAmount(deck, depth))
                 dj.perform(.setEffect(deck, effect, true))
@@ -295,7 +299,7 @@ public final class AutoMixer {
         accent?.depth = depth
         if kind == .filter {
             dj.perform(.setFilter(deck, depth))
-        } else if dj.deck(deck).effectAmount != depth {
+        } else if kind.effect != nil, dj.deck(deck).effectAmount != depth {
             dj.perform(.setEffectAmount(deck, depth))
         }
     }
@@ -310,7 +314,7 @@ public final class AutoMixer {
             if state.effectAmount == accent.depth {
                 dj.perform(.setEffectAmount(accent.deck, accent.savedAmount))
             }
-        } else if state.filter == accent.depth {
+        } else if accent.kind == .filter, state.filter == accent.depth {
             dj.perform(.setFilter(accent.deck, 0))
         }
     }

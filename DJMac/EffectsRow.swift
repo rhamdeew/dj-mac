@@ -19,12 +19,19 @@ struct EffectsRow: View {
             ForEach(Effect.allCases, id: \.self) { effect in
                 let isOn = deck.effects.contains(effect)
                 Button { dj.send(.setEffect(id, effect, !isOn)) } label: {
-                    PadLabel(text: effect.rawValue.capitalized, width: 62, color: id.color, isLit: isOn)
+                    PadLabel(text: effect.rawValue.capitalized, width: 54, color: id.color, isLit: isOn)
                 }
                 .buttonStyle(.plain)
                 .help(Self.help[effect] ?? "")
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
+            Button { dj.send(.slipReverse(id, beats: 1)) } label: {
+                PadLabel(text: "REV", width: 38, color: id.color, isLit: deck.isReversing)
+            }
+            .buttonStyle(.plain)
+            .disabled(!deck.isPlaying || deck.isReversing)
+            .help("Reverse for one beat, then resume on time.")
+            .accessibilityLabel("Slip reverse one beat on deck \(id.label)")
             Fader(
                 name: "Effect amount \(id.label)", value: deck.effectAmount, range: 0...1, reset: 0.5,
                 axis: .horizontal, tint: id.color

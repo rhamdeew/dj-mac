@@ -36,6 +36,8 @@ final class DeckRenderer: @unchecked Sendable {
     private let publishCount = Atomic<UInt64>(0)
     private let scratching = Atomic<Bool>(false)
     private let keyLock = Atomic<Bool>(false)
+    private let reverseRequest = Atomic<Int>(0)
+    private let reversing = Atomic<Bool>(false)
     /// Loop in seconds; no loop when the end is not after the start. `loopCount` is odd while they change.
     private let loopStart = Atomic<UInt64>(0.0.bitPattern)
     private let loopEnd = Atomic<UInt64>(0.0.bitPattern)
@@ -52,6 +54,9 @@ final class DeckRenderer: @unchecked Sendable {
     // Audio thread only.
     private var renderTrackID: UInt64 = 0
     private var renderPosition = 0.0
+    private var reversePosition = 0.0
+    private var reverseLeft = 0
+    private var reverseLength = 0
     private var renderGain: Float = 0
     /// Actual speed: 1 is normal, negative is backwards.
     private var renderVelocity = 0.0
@@ -75,6 +80,13 @@ final class DeckRenderer: @unchecked Sendable {
     }
 
     // MARK: Control thread
+
+    var isReversing: Bool { reversing.load(ordering: .relaxed) }
+
+    func slipReverse(seconds: Double) {
+        guard isPlaying, !isReversing, seconds.isFinite, seconds > 0 else { return }
+        reverseRequest.store(Int(min(seconds, 2) * outputRate), ordering: .releasing)
+    }
 
     var isPlaying: Bool {
         get { playing.load(ordering: .acquiring) }
@@ -155,6 +167,7 @@ final class DeckRenderer: @unchecked Sendable {
 
     func setTrack(_ track: LoadedTrack) {
         isPlaying = false
+        reverseRequest.store(0, ordering: .releasing)
         isScratching = false
         setLoop(nil)
         nudgeBits.store(0.0.bitPattern, ordering: .releasing)
@@ -193,6 +206,7 @@ final class DeckRenderer: @unchecked Sendable {
         var position = renderPosition
         var gain = renderGain
         if track.id != renderTrackID {
+            reverseLeft = 0
             renderTrackID = track.id
             position = 0
             gain = 0
@@ -238,6 +252,17 @@ final class DeckRenderer: @unchecked Sendable {
         let locked = keyLock.load(ordering: .relaxed) && !isScratching
         var readPosition = renderReadPosition
         let fadeLength = Int(Self.spliceSeconds * outputRate)
+        // A second read head runs backwards while transport, sync and key lock continue forward.
+        let requested = reverseRequest.exchange(0, ordering: .acquiringAndReleasing)
+        let reverseStep = framesPerStep * (locked ? 1 : rate)
+        if requested > 0, reverseLeft == 0, readPosition >= Double(requested) * reverseStep {
+            reversePosition = readPosition
+            reverseLength = requested
+            reverseLeft = requested
+        }
+        if !isPlaying || seekPending || isScratching || jump != 0 {
+            reverseLeft = min(reverseLeft, fadeLength)
+        }
         let maxDrift = Self.maxDrift * track.sampleRate
 
         // If the loop is being changed right now, keep the last one for this block.
@@ -325,9 +350,18 @@ final class DeckRenderer: @unchecked Sendable {
                     fadingPosition += framesPerStep
                     fadeLeft -= 1
                 }
+                if reverseLeft > 0 {
+                    let edge = min(reverseLength - reverseLeft, reverseLeft)
+                    let wet = Float(min(edge, fadeLength)) / Float(fadeLength)
+                    l += (Self.sample(track.left, track.frames, reversePosition) - l) * wet
+                    r += (Self.sample(track.right, track.frames, reversePosition) - r) * wet
+                    reversePosition -= reverseStep
+                    reverseLeft -= 1
+                }
                 left[i] = l * level
                 right[i] = r * level
             } else {
+                reverseLeft = 0
                 left[i] = 0
                 right[i] = 0
             }
@@ -361,6 +395,7 @@ final class DeckRenderer: @unchecked Sendable {
             }
         }
 
+        reversing.store(reverseLeft > 0, ordering: .relaxed)
         renderPosition = position
         renderGain = gain
         renderVelocity = velocity

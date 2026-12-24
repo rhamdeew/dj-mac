@@ -8,6 +8,8 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case play(DeckID)
     case pause(DeckID)
     case togglePlay(DeckID)
+    /// Play a short fragment backwards without moving the beat grid.
+    case slipReverse(DeckID, beats: Double)
     /// Seconds from the start of the track.
     case seek(DeckID, Double)
     /// Cue button down. Playing: return to the cue point and stop. Stopped: set the cue point here,

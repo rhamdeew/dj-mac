@@ -25,5 +25,6 @@
    - [x] Transitions: bass swap, filter, loop roll, blend, echo out, cut; `auto` varies them
    - [x] Controls glide and glow while the agent moves them, with a transition progress bar
    - [x] Add short flanger, filter and echo accents between transitions, timed to the beat grid
+   - [x] Play a one-beat slip reverse in automix or with the REV pad on either deck
 
 Later: recording, stems, streaming services, Serato/djay import, more than two decks.
