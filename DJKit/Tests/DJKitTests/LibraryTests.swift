@@ -257,6 +257,88 @@ struct LibraryTests {
         await #expect(throws: ExternalLibrary.ImportError.self) { try await ExternalLibrary.preview(csv) }
     }
 
+    @Test func djayCSVKeepsGoodRowsAroundBadOnes() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = ["a", "b", "c", "d"].map { folder.appending(path: $0 + ".aiff") }
+        for file in files {
+            try FileManager.default.copyItem(at: URL(filePath: "/System/Library/Sounds/Glass.aiff"), to: file)
+        }
+        let csv = folder.appending(path: "Mixed.csv")
+        let rows = [
+            "Title,Artist,URL,Path",
+            "12\" Mix,Band,,\(files[0].path)",
+            "Short,Band",
+            "Extra,Band,,\(files[3].path),oops",
+            "\"Heroes\" Live,Band,\(files[1].absoluteString),",
+            "",
+            "\"Unclosed,Band,,\(files[2].path)",
+            "\"Two\nlines\",Band,,\(files[3].path)",
+        ]
+        try rows.joined(separator: "\n").write(to: csv, atomically: true, encoding: .utf8)
+        let short = Track(url: files[2], title: "Short", artist: "Band", album: "", duration: 1,
+                          bpm: nil, bpmSource: nil, isAnalyzed: true)
+        let preview = try await ExternalLibrary.preview(csv, matching: [short])
+        #expect(preview.files == [files[0], files[2], files[1], files[3]])
+        #expect(preview.skipped == 1 && preview.duplicates == 1)
+        #expect(preview.skippedEntries.first == "#3 Extra — Band · Too many columns")
+    }
+
+    @Test func importReusesTracksWhenLetterCaseDiffers() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "House/Song.aiff")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(filePath: "/System/Library/Sounds/Glass.aiff"), to: file)
+        let other = folder.appending(path: "house/song.aiff")
+        // Case-sensitive volumes treat these as different files.
+        guard FileManager.default.fileExists(atPath: other.path) else { return }
+        let csv = folder.appending(path: "Case.csv")
+        try "Path\n\(other.path)\n\(file.path)".write(to: csv, atomically: true, encoding: .utf8)
+        let fresh = try await ExternalLibrary.preview(csv)
+        #expect(fresh.files.map(\.path) == [file.path] && fresh.duplicates == 1)
+        // The library may hold either spelling.
+        for stored in [file, other] {
+            let library = try Library(path: ":memory:")
+            await library.importFiles([stored])
+            await library.waitForAnalysis()
+            let track = try #require(library.tracks.first)
+            let preview = try await ExternalLibrary.preview(csv, matching: library.tracks)
+            #expect(preview.files == [track.url])
+            try await library.importList(preview)
+            #expect(library.tracks.count == 1 && library.importedLists[preview.id] == [track.id])
+        }
+    }
+
+    @Test func djayReadsWALDatabaseWithoutWALFile() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Song.aiff")
+        try FileManager.default.copyItem(at: URL(filePath: "/System/Library/Sounds/Glass.aiff"), to: file)
+        let live = folder.appending(path: "live.db")
+        var handle: OpaquePointer?
+        try #require(sqlite3_open(live.path, &handle) == SQLITE_OK)
+        let hex = file.absoluteString.utf8.map { String(format: "%02x", $0) }.joined()
+        let sql = """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE database2(collection TEXT, data BLOB);
+            INSERT INTO database2 VALUES ('localMediaItemLocations', X'\(hex)00');
+            PRAGMA wal_checkpoint(TRUNCATE);
+            """
+        let status = sqlite3_exec(handle, sql, nil, nil, nil)
+        sqlite3_close(handle)
+        try #require(status == SQLITE_OK)
+        // Copy only the database, as in a backup, and make it read-only.
+        let db = folder.appending(path: "MediaLibrary.db")
+        try FileManager.default.copyItem(at: live, to: db)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: db.path)
+        let before = try Data(contentsOf: db)
+        #expect(before[18] == 2) // WAL format
+        #expect(try await ExternalLibrary.preview(db).files == [file])
+        #expect(try Data(contentsOf: db) == before)
+        #expect(!FileManager.default.fileExists(atPath: db.path + "-wal"))
+    }
+
     @Test func djayReadsOnlyLocalFileReferences() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

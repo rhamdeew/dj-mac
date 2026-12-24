@@ -62,7 +62,13 @@ public struct ExternalLibrary: Identifiable, Sendable {
         } else {
             throw ImportError.unsupported
         }
+        let known = Dictionary(tracks.map { ($0.url.path, $0.url) }, uniquingKeysWith: { first, _ in first })
+        // Reading the disk path of every track is slow. Only do it for files without an exact match.
+        lazy var knownOnDisk = Dictionary(
+            tracks.compactMap { track in Self.diskPath(track.url).map { ($0, track.url) } },
+            uniquingKeysWith: { first, _ in first })
         var seen = Set<String>(), found: [URL] = []
+        var matchedCues: [URL: [Int: Double]] = [:]
         var repeats = 0
         var issues: [String] = []
         func skip(_ index: Int, reason: String) {
@@ -84,8 +90,13 @@ public struct ExternalLibrary: Identifiable, Sendable {
                 skip(index, reason: "Unavailable or unsupported file")
                 continue
             }
-            if seen.insert(file.path).inserted {
-                found.append(file)
+            let onDisk = Self.diskPath(file) ?? file.path
+            if seen.insert(onDisk).inserted {
+                // Prefer the library's own URL. Otherwise only correct letter case and keep symlinks as given.
+                let match = known[file.path] ?? knownOnDisk[onDisk]
+                    ?? (onDisk.caseInsensitiveCompare(file.path) == .orderedSame ? URL(filePath: onDisk) : file)
+                found.append(match)
+                matchedCues[match] = djayCues[file]
             } else {
                 repeats += 1
                 skip(index, reason: "Repeated file")
@@ -93,9 +104,17 @@ public struct ExternalLibrary: Identifiable, Sendable {
         }
         skippedEntries = issues
         files = found
-        djayCues = djayCues.filter { seen.contains($0.key.path) }
+        djayCues = matchedCues
         duplicates = repeats
         skipped = paths.count - found.count - repeats
+    }
+
+    /// The path as stored on disk, with its real letter case and symlinks resolved.
+    private static func diskPath(_ url: URL) -> String? {
+        // A fresh URL avoids stale cached resource values.
+        guard let path = try? URL(filePath: url.path).resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
+        else { return nil }
+        return URL(filePath: path).standardizedFileURL.path
     }
 
     /// Both observed formats use tagged records with a big-endian byte count.
@@ -146,9 +165,13 @@ public struct ExternalLibrary: Identifiable, Sendable {
             else { throw ImportError.invalid }
             try fm.copyItem(atPath: url.path + "-wal", toPath: copy.path + "-wal")
         }
+        // SQLite must be able to create a missing WAL file, even if the source was read-only.
+        for path in [copy.path, copy.path + "-wal"] where fm.fileExists(atPath: path) {
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw ImportError.invalid }
+        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else { throw ImportError.invalid }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         // Old or simplified exports may only have file references. Never join by title.

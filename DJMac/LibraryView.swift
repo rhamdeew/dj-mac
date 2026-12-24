@@ -15,6 +15,8 @@ struct LibraryView: View {
     @State private var playlist = SmartPlaylist.all
     @State private var query = ""
     @State private var order = [KeyPathComparator(\Track.artist, comparator: .localizedStandard)]
+    /// Imported lists sort separately. Empty means source order.
+    @State private var listOrder: [KeyPathComparator<Track>] = []
     @State private var isImporting = false
     @State private var isDropTarget = false
     @State private var editedTrack: Track?
@@ -35,7 +37,7 @@ struct LibraryView: View {
         if let source = activeSource, let ids = library.importedLists[source] {
             let matching = Set(matches.map(\.id))
             let rows = ids.filter(matching.contains).compactMap(library.track)
-            return order.isEmpty ? rows : rows.sorted(using: order)
+            return listOrder.isEmpty ? rows : rows.sorted(using: listOrder)
         }
         return matches.filter(playlist.includes).sorted(using: order)
     }
@@ -43,7 +45,7 @@ struct LibraryView: View {
     private func selectSource(_ path: String) {
         source = path
         playlist = .all
-        order = []
+        listOrder = []
         query = ""
     }
 
@@ -98,7 +100,7 @@ struct LibraryView: View {
                 }
             }
             if let path = activeSource {
-                Button("Restore Import Order") { order = [] }
+                Button("Restore Import Order") { listOrder = [] }
                 Button("Remove List Only") { library.removeList(path) }
             }
             Divider()
@@ -185,7 +187,7 @@ struct LibraryView: View {
     private func table(_ rows: [Track]) -> some View {
         ScrollViewReader { scroll in
         Table(of: Track.self, selection: Binding(get: { dj.librarySelection }, set: { dj.librarySelection = $0 }),
-              sortOrder: $order) {
+              sortOrder: activeSource == nil ? $order : $listOrder) {
             TableColumn("Title", value: \.title, comparator: .localizedStandard) { track in
                 HStack(spacing: 6) {
                     ForEach(DeckID.allCases.filter { dj.deck($0).url?.standardizedFileURL == track.url }, id: \.self) {
