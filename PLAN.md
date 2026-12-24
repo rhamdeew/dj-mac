@@ -30,7 +30,7 @@
    - [x] Add short flanger, filter and echo accents between transitions, timed to the beat grid
    - [x] Play a one-beat slip reverse in automix. On either deck, tap REV to toggle or hold to reverse until release.
 
-Later: streaming services, Serato/djay import, more than two decks.
+Later: streaming services, more than two decks.
 
 ## Phase 2
 
@@ -67,3 +67,7 @@ Later: streaming services, Serato/djay import, more than two decks.
 4. [x] Batch stem preparation with progress and cache management.
 5. [x] Save and replay agent sets.
 6. [x] Settings for audio, automix, effects and storage.
+
+## Phase 5
+
+1. [x] Preview and import local tracks from Serato crates, database V2 and djay Media Library into named DJ Mac lists. Preserve crate order and reuse existing tracks.

@@ -10,6 +10,8 @@ struct LibraryView: View {
     @FocusState.Binding var isTyping: Bool
 
     @State private var showHistory = false
+    @State private var source: String?
+    @State private var externalURL: URL?
     @State private var playlist = SmartPlaylist.all
     @State private var query = ""
     @State private var order = [KeyPathComparator(\Track.artist, comparator: .localizedStandard)]
@@ -20,8 +22,33 @@ struct LibraryView: View {
 
     private var library: Library { dj.library }
 
+    private var activeSource: String? {
+        source.flatMap { library.importedLists[$0] == nil ? nil : $0 }
+    }
+
+    private var playlistName: String {
+        activeSource.map { ExternalLibrary.name(URL(filePath: $0)) } ?? playlist.name
+    }
+
+    private var filteredRows: [Track] {
+        let matches = library.search(query)
+        if let source = activeSource, let ids = library.importedLists[source] {
+            let matching = Set(matches.map(\.id))
+            let rows = ids.filter(matching.contains).compactMap(library.track)
+            return order.isEmpty ? rows : rows.sorted(using: order)
+        }
+        return matches.filter(playlist.includes).sorted(using: order)
+    }
+
+    private func selectSource(_ path: String) {
+        source = path
+        playlist = .all
+        order = []
+        query = ""
+    }
+
     var body: some View {
-        let rows = library.search(query).filter(playlist.includes).sorted(using: order)
+        let rows = filteredRows
         VStack(spacing: 0) {
             toolbar(count: rows.count)
             table(rows)
@@ -42,6 +69,9 @@ struct LibraryView: View {
         ) { result in
             if case let .success(urls) = result { dj.send(.importFiles(urls)) }
         }
+        .sheet(isPresented: Binding(get: { externalURL != nil }, set: { if !$0 { externalURL = nil } })) {
+            if let externalURL { ImportListView(library: library, url: externalURL, select: selectSource) }
+        }
         .alert("Set BPM", isPresented: Binding(get: { editedTrack != nil }, set: { if !$0 { editedTrack = nil } }),
                presenting: editedTrack) { track in
             TextField("BPM", text: $bpmText)
@@ -58,17 +88,29 @@ struct LibraryView: View {
 
     private var playlists: some View {
         Menu {
-            Button("All tracks") { playlist = .all }
+            Button("All tracks") { source = nil; playlist = .all }
+            if !library.importedLists.isEmpty {
+                Menu("Imported") {
+                    ForEach(library.importedLists.keys.sorted(), id: \.self) { path in
+                        Button(ExternalLibrary.name(URL(filePath: path))) { selectSource(path) }
+                            .help(path)
+                    }
+                }
+            }
+            if let path = activeSource {
+                Button("Restore Import Order") { order = [] }
+                Button("Remove List Only") { library.removeList(path) }
+            }
             Divider()
             playlistMenu("Energy", library.tracks.compactMap { $0.energy.map(SmartPlaylist.energy) })
             playlistMenu("Tempo", library.tracks.compactMap { $0.bpm.map { .tempo(Int($0) / 10 * 10) } })
             playlistMenu("Camelot", library.tracks.compactMap { $0.key.map { .key($0.wheel) } })
             playlistMenu("Genre", library.tracks.flatMap { $0.genres.map(SmartPlaylist.genre) })
         } label: {
-            Label(playlist.name, systemImage: "music.note.list").lineLimit(1)
+            Label(playlistName, systemImage: "music.note.list").lineLimit(1)
         }
         .frame(maxWidth: 200, alignment: .leading)
-        .help(playlist.name + " · Smart playlists update as your library changes")
+        .help(playlistName + " · Smart playlists update as your library changes")
     }
 
     private func playlistMenu(_ title: String, _ groups: [SmartPlaylist]) -> some View {
@@ -76,7 +118,7 @@ struct LibraryView: View {
         let sorted = counts.keys.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return Menu(title) {
             ForEach(sorted, id: \.self) { item in
-                Button("\(item.name)  ·  \(counts[item] ?? 0)") { playlist = item }
+                Button("\(item.name)  ·  \(counts[item] ?? 0)") { source = nil; playlist = item }
             }
         }.disabled(sorted.isEmpty)
     }
@@ -113,7 +155,18 @@ struct LibraryView: View {
                 .popover(isPresented: $showHistory) { MixHistoryView(dj: dj) }
             SettingsLink { Image(systemName: "gearshape") }
                 .help("Settings").accessibilityLabel("Settings")
-            Button("Import…") { isImporting = true }
+            Menu {
+                Button("Audio Files or Folders…") { isImporting = true }
+                Button("Serato or djay…") {
+                    let panel = NSOpenPanel()
+                    panel.title = "Import a Serato crate, database V2 or djay Media Library"
+                    panel.directoryURL = URL.musicDirectory
+                    panel.canChooseDirectories = true
+                    panel.begin { if $0 == .OK { externalURL = panel.url } }
+                }
+            } label: {
+                Text("Import…")
+            } primaryAction: { isImporting = true }
         }
         .padding(12)
         .background {
@@ -225,7 +278,7 @@ struct LibraryView: View {
         if library.tracks.isEmpty, !library.importing.isActive {
             Text("Drop a music folder here, or choose Import").foregroundStyle(.secondary)
         } else if isEmpty, query.isEmpty {
-            Text("No tracks in \(playlist.name)").foregroundStyle(.secondary)
+            Text("No tracks in \(playlistName)").foregroundStyle(.secondary)
         } else if isEmpty, !query.isEmpty {
             Text("No tracks match “\(query)”").foregroundStyle(.secondary)
         }

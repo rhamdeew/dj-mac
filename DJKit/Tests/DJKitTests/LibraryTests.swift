@@ -38,6 +38,82 @@ private func temporaryFolder() throws -> URL {
 
 @MainActor
 struct LibraryTests {
+    @Test func seratoListsKeepOrderAndManualEdits() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appending(path: "Ламбада.aiff")
+        let second = folder.appending(path: "Another track.aiff")
+        for file in [first, second] {
+            try FileManager.default.copyItem(at: URL(filePath: "/System/Library/Sounds/Glass.aiff"), to: file)
+        }
+        let path = folder.appending(path: "test.sqlite").path
+        let crate = folder.appending(path: "My list.crate")
+        func record(_ key: String, _ bytes: Data) -> Data {
+            var count = UInt32(bytes.count).bigEndian
+            return Data(key.utf8) + withUnsafeBytes(of: &count) { Data($0) } + bytes
+        }
+        func list(_ urls: [URL], key: String = "ptrk") -> Data {
+            var data = record("vrsn", Data("test".utf8))
+            for file in urls {
+                let name = String(file.path.dropFirst())
+                data += record("otrk", record(key, name.data(using: .utf16BigEndian)!))
+            }
+            return data
+        }
+        let data = list([second, first, second, folder.appending(path: "missing.mp3"), crate])
+        try data.write(to: crate)
+        let preview = try await ExternalLibrary.preview(crate)
+        #expect(preview.files == [second, first])
+        #expect(preview.skipped == 2 && preview.duplicates == 1)
+        let library = try Library(path: path)
+        try await library.importList(preview)
+        await library.waitForAnalysis()
+        let id = try #require(library.track(at: first)?.id)
+        let other = try #require(library.track(at: second)?.id)
+        #expect(library.importedLists[preview.id] == [other, id])
+        library.setBPM(124, for: id)
+        library.setHotCue(0, 0.3, for: id)
+        try list([first, second]).write(to: crate)
+        try await library.importList(ExternalLibrary.preview(crate))
+        let reopened = try Library(path: path)
+        #expect(reopened.tracks.count == 2 && reopened.importedLists[preview.id] == [id, other])
+        #expect(reopened.track(id)?.bpm == 124 && reopened.track(id)?.hotCues[0] == 0.3)
+        reopened.remove([other])
+        #expect(reopened.importedLists[preview.id] == [id])
+        reopened.removeList(preview.id)
+        #expect(reopened.importedLists.isEmpty && reopened.track(id) != nil)
+        let db = folder.appending(path: "database V2")
+        try list([first], key: "pfil").write(to: db)
+        let dbPreview = try await ExternalLibrary.preview(db)
+        #expect(dbPreview.files == [first])
+        try data.dropLast().write(to: crate)
+        await #expect(throws: ExternalLibrary.ImportError.self) { try await ExternalLibrary.preview(crate) }
+    }
+
+    @Test func djayReadsOnlyLocalFileReferences() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Тест track.aiff")
+        try FileManager.default.copyItem(at: URL(filePath: "/System/Library/Sounds/Glass.aiff"), to: file)
+        let db = folder.appending(path: "MediaLibrary.db")
+        var handle: OpaquePointer?
+        try #require(sqlite3_open(db.path, &handle) == SQLITE_OK)
+        let hex = file.absoluteString.utf8.map { String(format: "%02x", $0) }.joined()
+        let sql = """
+            CREATE TABLE database2(collection TEXT, data BLOB);
+            INSERT INTO database2 VALUES ('localMediaItemLocations', X'0102\(hex)00');
+            INSERT INTO database2 VALUES ('globalMediaItemLocations', X'\(hex)00');
+            INSERT INTO database2 VALUES ('localMediaItemLocations', X'00');
+            """
+        let status = sqlite3_exec(handle, sql, nil, nil, nil)
+        sqlite3_close(handle)
+        try #require(status == SQLITE_OK)
+        let before = try Data(contentsOf: db)
+        let result = try await ExternalLibrary.preview(db)
+        #expect(result.files == [file] && result.skipped == 1 && result.duplicates == 0)
+        #expect(try Data(contentsOf: db) == before)
+    }
+
     @Test func smartPlaylistMembershipFollowsMetadata() {
         var track = Track(url: URL(filePath: "/demo"), title: "Test", artist: "", album: "",
                           duration: 10, bpm: 129.9, bpmSource: .manual, isAnalyzed: false)

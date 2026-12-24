@@ -48,6 +48,13 @@ final class LibraryStore {
             )
             """)
         try run("CREATE TABLE IF NOT EXISTS mix_history (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+        try run("""
+            CREATE TABLE IF NOT EXISTS imported_tracks (
+                source TEXT NOT NULL, position INTEGER NOT NULL, track_id INTEGER NOT NULL,
+                PRIMARY KEY (source, position)
+            )
+            """)
+        try run("CREATE INDEX IF NOT EXISTS imported_track_id ON imported_tracks(track_id)")
         // Libraries from before beat grids: add the column and analyze every track again.
         var columns: Set<String> = []
         try run("SELECT name FROM pragma_table_info('tracks')") { columns.insert(String(cString: sqlite3_column_text($0, 0))) }
@@ -73,6 +80,23 @@ final class LibraryStore {
     }
 
     deinit { sqlite3_close(db) }
+
+    func importedLists() throws -> [String: [Track.ID]] {
+        var lists: [String: [Track.ID]] = [:]
+        try run("SELECT source, track_id FROM imported_tracks ORDER BY source, position") { row in
+            lists[String(cString: sqlite3_column_text(row, 0)), default: []].append(sqlite3_column_int64(row, 1))
+        }
+        return lists
+    }
+
+    func replaceList(_ source: String, ids: [Track.ID]) throws {
+        try transaction {
+            try run("DELETE FROM imported_tracks WHERE source = ?", [.text(source)])
+            for (position, id) in ids.enumerated() {
+                try run("INSERT INTO imported_tracks VALUES (?, ?, ?)", [.text(source), .int(Int64(position)), .int(id)])
+            }
+        }
+    }
 
     func history() throws -> String? {
         var value: String?
@@ -152,6 +176,7 @@ final class LibraryStore {
             for id in ids {
                 try run("DELETE FROM tracks WHERE id = ?", [.int(id)])
                 try run("DELETE FROM hot_cues WHERE track_id = ?", [.int(id)])
+                try run("DELETE FROM imported_tracks WHERE track_id = ?", [.int(id)])
             }
         }
     }

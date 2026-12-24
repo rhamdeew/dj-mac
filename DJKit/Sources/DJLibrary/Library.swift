@@ -15,6 +15,7 @@ public final class Library {
     }
 
     public private(set) var tracks: [Track] = []
+    public private(set) var importedLists: [String: [Track.ID]] = [:]
     public private(set) var importing = Progress()
     public private(set) var analyzing = Progress()
     public private(set) var error: String?
@@ -32,6 +33,7 @@ public final class Library {
     public init(path: String) throws {
         store = try LibraryStore(path: path)
         tracks = try store.all()
+        importedLists = try store.importedLists()
         reindex()
     }
 
@@ -63,6 +65,28 @@ public final class Library {
     /// Adds files, and everything inside folders. Tracks already in the library are skipped.
     public func importFiles(_ urls: [URL]) async {
         let found = await Task.detached { Self.audioFiles(in: urls) }.value
+        await importAudio(found)
+    }
+
+    /// Keep a source-ordered snapshot, reusing existing tracks and their manual metadata.
+    public func importList(_ preview: ExternalLibrary) async throws {
+        guard !preview.files.isEmpty else { throw ExternalLibrary.ImportError.invalid }
+        guard !importing.isActive else { throw ExternalLibrary.ImportError.busy }
+        await importAudio(preview.files)
+        let ids = preview.files.compactMap { track(at: $0)?.id }
+        guard ids.count == preview.files.count else { throw ExternalLibrary.ImportError.invalid }
+        try store.replaceList(preview.id, ids: ids)
+        importedLists[preview.id] = ids
+    }
+
+    public func removeList(_ source: String) {
+        attempt {
+            try store.replaceList(source, ids: [])
+            importedLists[source] = nil
+        }
+    }
+
+    private func importAudio(_ found: [URL]) async {
         let new = found.filter { idByPath[$0.path] == nil && !pathsBeingImported.contains($0.path) }
         guard !new.isEmpty else { return }
         pathsBeingImported.formUnion(new.map(\.path))
@@ -97,6 +121,7 @@ public final class Library {
         attempt {
             try store.delete(ids)
             tracks.removeAll { ids.contains($0.id) }
+            importedLists = try store.importedLists()
             reindex()
         }
     }

@@ -100,6 +100,16 @@ Transition styles are `auto`, `bass_swap`, `filter`, `loop_roll`, `blend`, `echo
 - The **clock** opens the last 30 agent sets in this library. Replay uses saved track order, styles and timing with the current beat grids and settings. It requires idle decks and every source file. To hear an exact performance again, use REC while mixing.
 - Open **Settings** with Command-comma or the library gear. Choose outputs, adjust the default play time and automatic effects, or manage the stem cache. The default is 90 seconds per track. An explicit agent duration takes priority.
 
+## Import from Serato or djay
+
+1. Open the **Import** menu in the library and choose **Serato or djay…**.
+2. Select a Serato `.crate` from `~/Music/_Serato_/Subcrates`, the Serato `database V2` file, or the `.djayMediaLibrary` package under `~/Music/djay`. Close the source app first for a consistent snapshot.
+3. Review the counts and file list, then click **Import List**. Reopen it from **All tracks → Imported**. Choose **Restore Import Order** after sorting, or **Remove List Only** to keep the tracks without the list.
+
+DJ Mac reads local audio references, keeps the first occurrence of each path and skips unsupported or unavailable entries. Reimporting the same source replaces its list. Existing DJ Mac cues and BPM edits are preserved. The source library and music files stay unchanged.
+
+Format support is based on the local libraries tested. Serato crates keep their track order. The djay reader extracts explicit file URLs from local location records in a temporary database copy. It skips bookmark-only records. Streaming tracks, source cue points, source beat grids and djay playlist structure are outside this import.
+
 ## Numark DJ2GO2
 
 Plug it in at any time. Jogs, faders, pads and LEDs are mapped, and its main and headphone outputs can be used.
