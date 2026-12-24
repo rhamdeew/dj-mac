@@ -41,6 +41,8 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case setEQ(DeckID, EQBand, Double)
     /// -1 (deck A) ... 1 (deck B)
     case setCrossfader(Double)
+    /// When on, moving the crossfader toward a stopped deck starts it, if the other one is playing.
+    case setFaderStart(Bool)
     /// One tap on the beat of the playing track. Four taps set its BPM.
     case tapBPM(DeckID)
 

@@ -320,4 +320,43 @@ struct SyncTests {
         try render(0.05)
         #expect(dj.position(.a) == 2 && !dj.deck(.a).isPlaying)
     }
+
+    // MARK: Fader start
+
+    @Test func crossfaderStartsTheStoppedDeckOnTheBeat() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        try await load(.b, bpm: 126, firstBeat: 0.2)
+        dj.send(.setCrossfader(-1))
+        dj.send(.setSync(.a, true))
+        dj.send(.play(.a))
+        try render(1.13)
+        dj.send(.setCrossfader(-0.9))
+        #expect(!dj.deck(.b).isPlaying) // off by default
+
+        dj.send(.setFaderStart(true))
+        dj.send(.setCrossfader(-0.89))
+        dj.send(.setCrossfader(-1))
+        #expect(!dj.deck(.b).isPlaying) // too small, then the wrong way
+        dj.send(.setCrossfader(-0.9))
+        #expect(dj.deck(.b).isPlaying)
+        try render(0.5)
+        #expect(abs(error(.b)) < 0.001)
+
+        dj.send(.pause(.b))
+        dj.send(.setCrossfader(-0.88))
+        #expect(!dj.deck(.b).isPlaying) // pausing by hand is respected
+    }
+
+    @Test func crossfaderDoesNotStartASilentPairOrAnEndedTrack() async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        try await load(.b, bpm: 120, firstBeat: 0)
+        dj.send(.setFaderStart(true))
+        dj.send(.setCrossfader(1))
+        #expect(!dj.deck(.a).isPlaying && !dj.deck(.b).isPlaying)
+        dj.send(.play(.b))
+        dj.send(.seek(.a, 20))
+        try render(0.1)
+        dj.send(.setCrossfader(0))
+        #expect(!dj.deck(.a).isPlaying)
+    }
 }

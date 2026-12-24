@@ -37,6 +37,7 @@ public final class DJController {
 
     public private(set) var decks: [DeckID: DeckState] = [.a: DeckState(), .b: DeckState()]
     public private(set) var crossfader = 0.0
+    public private(set) var isFaderStartOn = false
     public private(set) var outputError: String?
 
     private struct SyncState: Equatable {
@@ -63,6 +64,8 @@ public final class DJController {
     /// How far deck B runs ahead of the beat by the user's choice, in seconds.
     @ObservationIgnored private var syncOffset = 0.0
     @ObservationIgnored private var adoptsOffset = false
+    /// Crossfader position each deck's next start is measured from.
+    @ObservationIgnored private var faderAnchors: [DeckID: Double] = [.a: 0, .b: 0]
     /// Decks playing only while the Cue button is held.
     @ObservationIgnored private var previewing: Set<DeckID> = []
     @ObservationIgnored private var scratching: Set<DeckID> = []
@@ -183,6 +186,10 @@ public final class DJController {
             guard value.isFinite else { return }
             crossfader = value.clamped(to: -1...1)
             engine.setCrossfader(Float(crossfader))
+            startByFader()
+        case let .setFaderStart(on):
+            isFaderStartOn = on
+            faderAnchors = [.a: crossfader, .b: crossfader]
         case let .tapBPM(deck):
             tap(deck, at: .now)
         case let .setFirstBeat(deck):
@@ -212,6 +219,20 @@ public final class DJController {
         advanceBlend()
         followTempo()
         keepBeatsAligned()
+    }
+
+    private func startByFader() {
+        for deck in DeckID.allCases {
+            let direction = deck == .a ? -1.0 : 1.0
+            let moved = (crossfader - faderAnchors[deck]!) * direction
+            // Ignore tiny movements, which hardware faders send on their own.
+            if moved < 0 || moved > 0.04 { faderAnchors[deck] = crossfader }
+            guard moved > 0.04, isFaderStartOn, !scratching.contains(deck),
+                  !engine.isPlaying(deck), engine.isPlaying(deck.other),
+                  // A track that has ended should not start over.
+                  engine.position(deck) < decks[deck]!.duration - 0.05 else { continue }
+            setPlaying(true, deck)
+        }
     }
 
     // MARK: Cues and loops

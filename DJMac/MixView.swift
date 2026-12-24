@@ -39,6 +39,17 @@ struct MixView: View {
                 Text("B").foregroundStyle(DeckID.b.color)
             }
             .font(.system(size: 13, weight: .bold))
+            Button { dj.send(.setFaderStart(!dj.isFaderStartOn)) } label: {
+                Text("Fader Start").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(dj.isFaderStartOn ? .black : Theme.cap)
+                    .frame(width: 96, height: 24)
+                    .background(dj.isFaderStartOn ? Theme.cap : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.cap, lineWidth: 1.5))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(dj.isFaderStartOn ? .isSelected : [])
+            .help("Moving the crossfader toward a stopped deck starts it. Turn on Sync too, and it starts on the beat.")
         }
         .padding(16)
         .frame(width: 200)

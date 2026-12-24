@@ -9,6 +9,7 @@
      - [x] Tempo blend: fading over glides to the next track's original speed (like djay "Blend Tempo", Pioneer "Smart Fader")
    - [x] Key lock: keep pitch when tempo changes
    - [x] Cue points (saved per track) and beat loops
+   - [x] Fader start: moving the crossfader toward a stopped deck starts it (toggle, off by default)
    - [ ] Effects: filter, echo, reverb, flanger
    - [ ] Two outputs: main mix and headphones on separate devices (e.g. Mac speakers + earphones)
      - Pick a device for each; keep playing if one is unplugged
