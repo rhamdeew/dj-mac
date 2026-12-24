@@ -9,6 +9,7 @@ struct LibraryView: View {
     let dj: DJController
     @FocusState.Binding var isTyping: Bool
 
+    @State private var playlist = SmartPlaylist.all
     @State private var query = ""
     @State private var order = [KeyPathComparator(\Track.artist, comparator: .localizedStandard)]
     @State private var isImporting = false
@@ -19,7 +20,7 @@ struct LibraryView: View {
     private var library: Library { dj.library }
 
     var body: some View {
-        let rows = library.search(query).sorted(using: order)
+        let rows = library.search(query).filter(playlist.includes).sorted(using: order)
         VStack(spacing: 0) {
             toolbar(count: rows.count)
             table(rows)
@@ -54,8 +55,33 @@ struct LibraryView: View {
         }
     }
 
+    private var playlists: some View {
+        Menu {
+            Button("All tracks") { playlist = .all }
+            Divider()
+            playlistMenu("Energy", library.tracks.compactMap { $0.energy.map(SmartPlaylist.energy) })
+            playlistMenu("Tempo", library.tracks.compactMap { $0.bpm.map { .tempo(Int($0) / 10 * 10) } })
+            playlistMenu("Camelot", library.tracks.compactMap { $0.key.map { .key($0.wheel) } })
+            playlistMenu("Genre", library.tracks.flatMap { $0.genres.map(SmartPlaylist.genre) })
+        } label: {
+            Label(playlist.name, systemImage: "music.note.list").lineLimit(1)
+        }
+        .fixedSize().help("Smart playlists update as your library changes")
+    }
+
+    private func playlistMenu(_ title: String, _ groups: [SmartPlaylist]) -> some View {
+        let counts = Dictionary(grouping: groups, by: { $0 }).mapValues(\.count)
+        let sorted = counts.keys.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return Menu(title) {
+            ForEach(sorted, id: \.self) { item in
+                Button("\(item.name)  ·  \(counts[item] ?? 0)") { playlist = item }
+            }
+        }.disabled(sorted.isEmpty)
+    }
+
     private func toolbar(count: Int) -> some View {
         HStack(spacing: 12) {
+            playlists
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search title, artist or album", text: $query)
                 .textFieldStyle(.plain)
@@ -176,6 +202,8 @@ struct LibraryView: View {
     @ViewBuilder private func emptyState(isEmpty: Bool) -> some View {
         if library.tracks.isEmpty, !library.importing.isActive {
             Text("Drop a music folder here, or choose Import").foregroundStyle(.secondary)
+        } else if isEmpty, query.isEmpty {
+            Text("No tracks in \(playlist.name)").foregroundStyle(.secondary)
         } else if isEmpty, !query.isEmpty {
             Text("No tracks match “\(query)”").foregroundStyle(.secondary)
         }

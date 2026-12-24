@@ -38,6 +38,21 @@ private func temporaryFolder() throws -> URL {
 
 @MainActor
 struct LibraryTests {
+    @Test func smartPlaylistMembershipFollowsMetadata() {
+        var track = Track(url: URL(filePath: "/demo"), title: "Test", artist: "", album: "",
+                          duration: 10, bpm: 129.9, bpmSource: .manual, isAnalyzed: false)
+        #expect(SmartPlaylist.tempo(120).includes(track))
+        #expect(!SmartPlaylist.energy(8).includes(track))
+        track.bpm = 130
+        track.genre = "Trance, Club / House"
+        track.energy = 8
+        track.key = MusicalKey(rawValue: 0)
+        #expect(!SmartPlaylist.tempo(120).includes(track))
+        #expect(SmartPlaylist.energy(8).includes(track))
+        #expect(SmartPlaylist.genre("Club").includes(track))
+        #expect(SmartPlaylist.key("8B").includes(track))
+    }
+
     @Test func energyTracksDensityAndIgnoresSilence() throws {
         var input = BPMDetector.Onsets(rate: 100, delay: 0)
         input.loudness = [0]
