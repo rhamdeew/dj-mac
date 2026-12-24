@@ -1,0 +1,100 @@
+import SwiftUI
+
+/// Linear fader. Double-click resets it.
+struct Fader: View {
+    let name: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let reset: Double
+    var axis: Axis = .vertical
+    /// For vertical faders: the maximum sits at the bottom, as on DJ tempo sliders.
+    var inverted = false
+    var tint: Color = Theme.cap
+    let onChange: (Double) -> Void
+
+    private let capLength: CGFloat = 18
+
+    var body: some View {
+        GeometryReader { geo in
+            let vertical = axis == .vertical
+            let travel = max((vertical ? geo.size.height : geo.size.width) - capLength, 1)
+            let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+            let flipped = vertical && !inverted
+            let offset = (flipped ? 1 - fraction : fraction) * travel + capLength / 2
+            let middle = (vertical ? geo.size.width : geo.size.height) / 2
+
+            ZStack {
+                Capsule().fill(Theme.groove)
+                    .frame(width: vertical ? 6 : nil, height: vertical ? nil : 6)
+                RoundedRectangle(cornerRadius: 3).fill(Theme.cap)
+                    .overlay(Rectangle().fill(tint).frame(width: vertical ? nil : 3, height: vertical ? 3 : nil))
+                    .frame(width: vertical ? 32 : capLength, height: vertical ? capLength : 32)
+                    .position(x: vertical ? middle : offset, y: vertical ? offset : middle)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1).onChanged { drag in
+                let point = vertical ? drag.location.y : drag.location.x
+                let raw = min(max((point - capLength / 2) / travel, 0), 1)
+                let position = flipped ? 1 - raw : raw
+                onChange(range.lowerBound + position * (range.upperBound - range.lowerBound))
+            })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { onChange(reset) })
+        }
+        .adjustable(name, value: value, range: range, onChange: onChange)
+        .help("\(name). Double-click to reset.")
+    }
+}
+
+/// Rotary knob from -1 to 1. Drag up or down; double-click resets it.
+struct Knob: View {
+    let name: String
+    let value: Double
+    let tint: Color
+    let onChange: (Double) -> Void
+
+    @State private var dragStart: Double?
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ZStack {
+                Circle().trim(from: 0, to: 0.75)
+                    .stroke(Theme.groove, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                Circle().trim(from: min(0.375, 0.375 + value * 0.375), to: max(0.375, 0.375 + value * 0.375))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                Circle().fill(Color(white: 0.22)).padding(6)
+                Capsule().fill(Theme.cap).frame(width: 3, height: 10).offset(y: -9)
+                    .rotationEffect(.degrees(value * 135))
+            }
+            .frame(width: 42, height: 42)
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { drag in
+                    let start = dragStart ?? value
+                    dragStart = start
+                    onChange(min(max(start - drag.translation.height / 80, -1), 1))
+                }
+                .onEnded { _ in dragStart = nil })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { onChange(0) })
+            Text(name).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+        }
+        .adjustable(name, value: value, range: -1...1, onChange: onChange)
+        .help("\(name) EQ. Drag up or down, double-click to reset.")
+    }
+}
+
+private extension View {
+    func adjustable(
+        _ name: String, value: Double, range: ClosedRange<Double>, onChange: @escaping (Double) -> Void
+    ) -> some View {
+        let span = range.upperBound - range.lowerBound
+        return accessibilityElement()
+            .accessibilityLabel(name)
+            .accessibilityValue(((value - range.lowerBound) / span).formatted(.percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction { direction in
+                let step = direction == .increment ? span / 20 : -span / 20
+                onChange(min(max(value + step, range.lowerBound), range.upperBound))
+            }
+    }
+}

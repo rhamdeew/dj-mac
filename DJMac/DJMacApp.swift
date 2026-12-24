@@ -1,0 +1,48 @@
+import DJAudio
+import DJCore
+import DJLibrary
+import SwiftUI
+
+@main
+struct DJMacApp: App {
+    @State private var dj: DJController?
+    @State private var startupError: String?
+
+    init() {
+        do {
+            // `-libraryPath /tmp/test.sqlite` runs against a separate library.
+            let library = try UserDefaults.standard.string(forKey: "libraryPath").map(Library.init(path:)) ?? .standard()
+            _dj = State(initialValue: DJController(engine: try MixEngine(), library: library))
+        } catch {
+            _startupError = State(initialValue: error.localizedDescription)
+        }
+    }
+
+    var body: some Scene {
+        Window("DJ Mac", id: "main") {
+            Group {
+                if let dj {
+                    MixView(dj: dj).onAppear {
+                        dj.start()
+                        loadFromArguments(dj)
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "DJ Mac could not start", systemImage: "exclamationmark.triangle", description: Text(startupError ?? ""))
+                }
+            }
+            .frame(minWidth: 940, minHeight: 780)
+            .preferredColorScheme(.dark)
+        }
+        .defaultSize(width: 1160, height: 900)
+    }
+
+    /// `DJMac -deckA /path/one.mp3 -deckB /path/two.mp3`
+    private func loadFromArguments(_ dj: DJController) {
+        for (key, deck) in [("deckA", DeckID.a), ("deckB", .b)] {
+            if let path = UserDefaults.standard.string(forKey: key) {
+                dj.send(.load(deck, URL(filePath: path)))
+            }
+        }
+    }
+}

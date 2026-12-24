@@ -1,0 +1,134 @@
+import AVFoundation
+import Foundation
+import SQLite3
+import Testing
+@testable import DJAudio
+@testable import DJCore
+@testable import DJLibrary
+
+/// Kick on each beat, hi-hat between beats, snare on 2 and 4.
+private func drums(bpm: Double, seconds: Double = 40, leadIn: Double = 0, to url: URL) throws {
+    let rate = 44_100.0
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+    let count = Int(seconds * rate)
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
+    buffer.frameLength = AVAudioFrameCount(count)
+    let out = buffer.floatChannelData![0]
+    var noise = SystemRandomNumberGenerator()
+    for i in 0..<count {
+        let time = Double(i) / rate - leadIn
+        guard time >= 0 else { out[i] = 0; continue }
+        let beat = time * bpm / 60
+        let sinceBeat = beat.truncatingRemainder(dividingBy: 1) * 60 / bpm
+        let sinceOff = (beat + 0.5).truncatingRemainder(dividingBy: 1) * 60 / bpm
+        let hiss = Float.random(in: -1...1, using: &noise)
+        var x = 0.6 * Float(sin(2 * .pi * 55 * sinceBeat) * exp(-sinceBeat * 12))
+        x += 0.12 * hiss * Float(exp(-sinceOff * 60))
+        if Int(beat) % 2 == 1 { x += 0.3 * hiss * Float(exp(-sinceBeat * 25)) }
+        out[i] = x
+    }
+    try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+}
+
+private func temporaryFolder() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appending(path: "djmac-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url.resolvingSymlinksInPath()
+}
+
+@MainActor
+struct LibraryTests {
+    @Test(arguments: [85.0, 93.5, 100, 124, 128, 140]) func detectsBPM(bpm: Double) throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "drums.caf")
+        try drums(bpm: bpm, leadIn: 1.3, to: url)
+        let found = try #require(try BPMDetector.detect(url: url))
+        #expect(abs(found.bpm - bpm) < 0.1, "found \(found)")
+        #expect(abs(found.firstBeat - 1.3) < 0.01, "found \(found)")
+    }
+
+    @Test func silenceHasNoBPM() {
+        #expect(BPMDetector.tempo(envelope: Array(repeating: 0, count: 5000), rate: 100) == nil)
+        #expect(BPMDetector.tempo(envelope: [], rate: 100) == nil)
+    }
+
+    @Test func importsFoldersOnceAndPersists() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sub = folder.appending(path: "Sub")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try drums(bpm: 120, seconds: 20, to: folder.appending(path: "Café Nights.caf"))
+        try drums(bpm: 100, seconds: 20, to: sub.appending(path: "Deep Blue.caf"))
+        try Data("x".utf8).write(to: folder.appending(path: "cover.jpg"))
+        let database = folder.appending(path: "library.sqlite").path
+
+        let library = try Library(path: database)
+        await library.importFiles([folder])
+        await library.importFiles([folder, sub])
+        await library.waitForAnalysis()
+        #expect(library.error == nil)
+        #expect(library.tracks.count == 2)
+        #expect(!library.importing.isActive && !library.analyzing.isActive)
+        #expect(library.search("cafe").map(\.bpm) == [120])
+        #expect(library.search("BLUE deep").map(\.bpm) == [100])
+        #expect(library.search("deep nights").isEmpty)
+
+        let id = library.search("deep")[0].id
+        library.setBPM(50, for: id)
+        library.setBPM(9999, for: id)
+        library.remove([library.search("cafe")[0].id])
+
+        let reopened = try Library(path: database)
+        #expect(reopened.tracks == library.tracks)
+        #expect(reopened.tracks.map(\.bpm) == [50])
+        #expect(reopened.tracks[0].bpmSource == .manual)
+
+        reopened.redetectBPM([id])
+        await reopened.waitForAnalysis()
+        #expect(reopened.track(id)?.bpm == 100)
+    }
+
+    @Test func upgradesOldDatabase() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "old.sqlite").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open(path, &db) == SQLITE_OK)
+        #expect(sqlite3_exec(db, """
+            CREATE TABLE tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+                artist TEXT NOT NULL, album TEXT NOT NULL, duration REAL NOT NULL, bpm REAL, bpm_source TEXT,
+                analyzed INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO tracks VALUES (7, '/x.mp3', 'X', '', '', 60, 123.5, 'manual', 1);
+            """, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+
+        let library = try Library(path: path)
+        let track = try #require(library.track(7))
+        #expect(track.bpm == 123.5 && track.bpmSource == .manual)
+        #expect(!track.isAnalyzed && track.firstBeat == nil)
+        library.setFirstBeat(0.25, for: 7)
+        #expect(try Library(path: path).track(7)?.beatGrid == BeatGrid(bpm: 123.5, firstBeat: 0.25))
+    }
+
+    @Test func tappingSetsTrackBPM() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "a.caf")
+        try drums(bpm: 100, seconds: 20, to: url)
+        let library = try Library(path: ":memory:")
+        await library.importFiles([url])
+        await library.waitForAnalysis()
+        let dj = DJController(engine: try MixEngine(offline: true), library: library)
+        dj.send(.load(.a, url))
+        await dj.waitForLoad(.a)
+        dj.send(.setTempo(.a, 0.05))
+        #expect(abs(dj.currentBPM(.a)! - 105) < 0.01)
+
+        // Tapping 126 while playing 5% fast means the track itself is 120.
+        let start = ContinuousClock.now
+        for i in 0..<8 { dj.tap(.a, at: start + .seconds(60.0 / 126 * Double(i))) }
+        #expect(dj.trackBPM(.a) == 120)
+        #expect(dj.freeDeck == .b)
+    }
+}

@@ -1,0 +1,141 @@
+import Foundation
+import SQLite3
+
+public struct StoreError: LocalizedError {
+    let message: String
+    public var errorDescription: String? { "Library database error: \(message)" }
+}
+
+/// SQLite storage for tracks. Use from one thread at a time.
+final class LibraryStore {
+    private enum Value {
+        case int(Int64), double(Double), text(String), null
+    }
+
+    private var db: OpaquePointer?
+    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    /// - Parameter path: a file path, or ":memory:" for a temporary library.
+    init(path: String) throws {
+        guard sqlite3_open(path, &db) == SQLITE_OK else {
+            let error = lastError
+            sqlite3_close(db)
+            db = nil
+            throw error
+        }
+        try run("PRAGMA journal_mode = WAL")
+        try run("""
+            CREATE TABLE IF NOT EXISTS tracks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT NOT NULL,
+                duration REAL NOT NULL,
+                bpm REAL,
+                bpm_source TEXT,
+                analyzed INTEGER NOT NULL DEFAULT 0,
+                first_beat REAL
+            )
+            """)
+        // Libraries from before beat grids: add the column and analyze every track again.
+        var columns: Set<String> = []
+        try run("SELECT name FROM pragma_table_info('tracks')") { columns.insert(String(cString: sqlite3_column_text($0, 0))) }
+        if !columns.contains("first_beat") {
+            try transaction {
+                try run("ALTER TABLE tracks ADD COLUMN first_beat REAL")
+                try run("UPDATE tracks SET analyzed = 0")
+            }
+        }
+    }
+
+    deinit { sqlite3_close(db) }
+
+    func all() throws -> [Track] {
+        var tracks: [Track] = []
+        try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat FROM tracks") { row in
+            func text(_ column: Int32) -> String { sqlite3_column_text(row, column).map { String(cString: $0) } ?? "" }
+            tracks.append(Track(
+                id: sqlite3_column_int64(row, 0), url: URL(filePath: text(1)),
+                title: text(2), artist: text(3), album: text(4), duration: sqlite3_column_double(row, 5),
+                bpm: sqlite3_column_type(row, 6) == SQLITE_NULL ? nil : sqlite3_column_double(row, 6),
+                bpmSource: BPMSource(rawValue: text(7)),
+                firstBeat: sqlite3_column_type(row, 9) == SQLITE_NULL ? nil : sqlite3_column_double(row, 9),
+                isAnalyzed: sqlite3_column_int(row, 8) != 0))
+        }
+        return tracks
+    }
+
+    /// Returns the tracks with their new ids.
+    func insert(_ tracks: [Track]) throws -> [Track] {
+        try transaction {
+            try tracks.map { track in
+                try run(
+                    """
+                    INSERT INTO tracks (path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [.text(track.url.path), .text(track.title), .text(track.artist), .text(track.album),
+                     .double(track.duration)] + Self.bpmValues(track))
+                var saved = track
+                saved.id = sqlite3_last_insert_rowid(db)
+                return saved
+            }
+        }
+    }
+
+    func updateAnalysis(_ tracks: [Track]) throws {
+        try transaction {
+            for track in tracks {
+                try run("UPDATE tracks SET bpm = ?, bpm_source = ?, analyzed = ?, first_beat = ? WHERE id = ?",
+                        Self.bpmValues(track) + [.int(track.id)])
+            }
+        }
+    }
+
+    func delete(_ ids: Set<Track.ID>) throws {
+        try transaction {
+            for id in ids { try run("DELETE FROM tracks WHERE id = ?", [.int(id)]) }
+        }
+    }
+
+    private static func bpmValues(_ track: Track) -> [Value] {
+        [track.bpm.map(Value.double) ?? .null, track.bpmSource.map { .text($0.rawValue) } ?? .null,
+         .int(track.isAnalyzed ? 1 : 0), track.firstBeat.map(Value.double) ?? .null]
+    }
+
+    private var lastError: StoreError { StoreError(message: String(cString: sqlite3_errmsg(db))) }
+
+    private func transaction<T>(_ body: () throws -> T) throws -> T {
+        try run("BEGIN")
+        do {
+            let result = try body()
+            try run("COMMIT")
+            return result
+        } catch {
+            try? run("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func run(_ sql: String, _ values: [Value] = [], row: ((OpaquePointer) -> Void)? = nil) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw lastError }
+        defer { sqlite3_finalize(statement) }
+        for (index, value) in zip(Int32(1)..., values) {
+            switch value {
+            case let .int(value): sqlite3_bind_int64(statement, index, value)
+            case let .double(value): sqlite3_bind_double(statement, index, value)
+            case let .text(value): sqlite3_bind_text(statement, index, value, -1, Self.transient)
+            case .null: sqlite3_bind_null(statement, index)
+            }
+        }
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: row?(statement)
+            case SQLITE_DONE: return
+            default: throw lastError
+            }
+        }
+    }
+}

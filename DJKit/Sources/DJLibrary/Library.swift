@@ -1,0 +1,259 @@
+import Foundation
+import Observation
+import UniformTypeIdentifiers
+
+/// The user's track collection. Files stay where they are; only their details are stored.
+@MainActor
+@Observable
+public final class Library {
+    public nonisolated static let bpmRange = 40.0...250.0
+
+    public struct Progress: Sendable, Equatable {
+        public var done = 0
+        public var total = 0
+        public var isActive: Bool { done < total }
+    }
+
+    public private(set) var tracks: [Track] = []
+    public private(set) var importing = Progress()
+    public private(set) var analyzing = Progress()
+    public private(set) var error: String?
+
+    @ObservationIgnored private let store: LibraryStore
+    @ObservationIgnored private var indexByID: [Track.ID: Int] = [:]
+    @ObservationIgnored private var idByPath: [String: Track.ID] = [:]
+    @ObservationIgnored private var pathsBeingImported: Set<String> = []
+    @ObservationIgnored private var analysisQueue: [Track.ID] = []
+    @ObservationIgnored private var analysis: Task<Void, Never>?
+
+    /// - Parameter path: database file, or ":memory:" for a temporary library.
+    public init(path: String) throws {
+        store = try LibraryStore(path: path)
+        tracks = try store.all()
+        reindex()
+    }
+
+    /// Opens the library in Application Support, creating it if needed.
+    public static func standard() throws -> Library {
+        let folder = URL.applicationSupportDirectory.appending(path: "DJMac")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try Library(path: folder.appending(path: "library.sqlite").path)
+    }
+
+    // MARK: Lookup
+
+    public func track(_ id: Track.ID) -> Track? { indexByID[id].map { tracks[$0] } }
+
+    public func track(at url: URL) -> Track? { idByPath[url.standardizedFileURL.path].flatMap(track) }
+
+    /// Tracks containing every word of the query, in any order, ignoring case and accents.
+    public func search(_ query: String) -> [Track] {
+        let words = Track.fold(query).split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return tracks }
+        return tracks.filter { track in words.allSatisfy { track.searchKey.contains($0) } }
+    }
+
+    // MARK: Import
+
+    /// Adds files, and everything inside folders. Tracks already in the library are skipped.
+    public func importFiles(_ urls: [URL]) async {
+        let found = await Task.detached { Self.audioFiles(in: urls) }.value
+        let new = found.filter { idByPath[$0.path] == nil && !pathsBeingImported.contains($0.path) }
+        guard !new.isEmpty else { return }
+        pathsBeingImported.formUnion(new.map(\.path))
+        if !importing.isActive { importing = Progress() }
+        importing.total += new.count
+
+        var batch: [Track] = []
+        await Self.forEachConcurrent(new, limit: 4) { url in
+            await Self.makeTrack(url)
+        } handle: { track in
+            batch.append(track)
+            if batch.count >= 50 {
+                self.add(batch)
+                batch = []
+            }
+        }
+        add(batch)
+        pathsBeingImported.subtract(new.map(\.path))
+        analyzeMissing()
+    }
+
+    private func add(_ batch: [Track]) {
+        attempt {
+            let saved = try store.insert(batch)
+            tracks += saved
+            reindex()
+        }
+        importing.done += batch.count
+    }
+
+    public func remove(_ ids: Set<Track.ID>) {
+        attempt {
+            try store.delete(ids)
+            tracks.removeAll { ids.contains($0.id) }
+            reindex()
+        }
+    }
+
+    // MARK: BPM
+
+    /// Sets the BPM by hand.
+    public func setBPM(_ bpm: Double, for id: Track.ID) {
+        guard Self.bpmRange.contains(bpm), var track = track(id) else { return }
+        track.bpm = bpm
+        track.bpmSource = .manual
+        save([track])
+    }
+
+    /// Marks a point in the track as the first beat of a bar.
+    public func setFirstBeat(_ seconds: Double, for id: Track.ID) {
+        guard seconds.isFinite, var track = track(id) else { return }
+        track.firstBeat = seconds
+        save([track])
+    }
+
+    /// Runs detection again, replacing tagged and manual values.
+    public func redetectBPM(_ ids: Set<Track.ID>) {
+        save(ids.compactMap(track).map {
+            var track = $0
+            track.bpm = nil
+            track.bpmSource = nil
+            track.firstBeat = nil
+            track.isAnalyzed = false
+            return track
+        })
+        analyzeMissing()
+    }
+
+    /// Finds BPM and beat positions in the background for every track not analyzed yet.
+    public func analyzeMissing() {
+        let queued = Set(analysisQueue)
+        let missing = tracks.filter { !$0.isAnalyzed && !queued.contains($0.id) }.map(\.id)
+        guard !missing.isEmpty else { return }
+        if !analyzing.isActive { analyzing = Progress() }
+        analysisQueue += missing
+        analyzing.total += missing.count
+        guard analysis == nil else { return }
+        analysis = Task {
+            while !analysisQueue.isEmpty { await analyzeQueue() }
+            analysis = nil
+        }
+    }
+
+    public func waitForAnalysis() async { await analysis?.value }
+
+    private func analyzeQueue() async {
+        let jobs = analysisQueue.compactMap { id in track(id).map { (id: id, url: $0.url, bpm: $0.bpm) } }
+        analyzing.done += analysisQueue.count - jobs.count // removed meanwhile
+        var results: [Track] = []
+        var lastSave = ContinuousClock.now
+        let limit = max(ProcessInfo.processInfo.activeProcessorCount / 3, 1)
+
+        func flush() {
+            save(results)
+            let finished = Set(results.map(\.id))
+            analysisQueue.removeAll { finished.contains($0) }
+            results = []
+            lastSave = .now
+        }
+
+        await Self.forEachConcurrent(jobs, limit: limit) { job in
+            (id: job.id, grid: try? BPMDetector.detect(url: job.url, knownBPM: job.bpm))
+        } handle: { result in
+            self.analyzing.done += 1
+            guard var track = self.track(result.id) else { return }
+            track.isAnalyzed = true
+            // Keep values the user set while this was running.
+            if let grid = result.grid {
+                if track.bpm == nil {
+                    track.bpm = grid.bpm
+                    track.bpmSource = .detected
+                }
+                if track.firstBeat == nil { track.firstBeat = grid.firstBeat }
+            }
+            results.append(track)
+            // Saving in batches keeps the track list from redrawing constantly.
+            if ContinuousClock.now - lastSave > .milliseconds(500) { flush() }
+        }
+        flush()
+        let handled = Set(jobs.map(\.id))
+        analysisQueue.removeAll { handled.contains($0) || track($0) == nil }
+    }
+
+    // MARK: Internals
+
+    private func save(_ changed: [Track]) {
+        guard !changed.isEmpty else { return }
+        attempt {
+            try store.updateAnalysis(changed)
+            for track in changed {
+                if let index = indexByID[track.id] { tracks[index] = track }
+            }
+        }
+    }
+
+    private func reindex() {
+        indexByID = Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($1.id, $0) })
+        idByPath = Dictionary(tracks.map { ($0.url.path, $0.id) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func attempt(_ body: () throws -> Void) {
+        do {
+            try body()
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private nonisolated static func makeTrack(_ url: URL) async -> Track {
+        let tags = await TrackTags.read(url)
+        return Track(
+            url: url, title: tags.title ?? url.deletingPathExtension().lastPathComponent,
+            artist: tags.artist ?? "", album: tags.album ?? "", duration: tags.duration,
+            bpm: tags.bpm, bpmSource: tags.bpm == nil ? nil : .tag, isAnalyzed: false)
+    }
+
+    private nonisolated static func audioFiles(in urls: [URL]) -> [URL] {
+        var seen: Set<String> = []
+        var result: [URL] = []
+        func add(_ url: URL) {
+            let url = url.standardizedFileURL
+            guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .audio),
+                  !type.conforms(to: .midi), !type.conforms(to: .m3uPlaylist),
+                  seen.insert(url.path).inserted else { return }
+            result.append(url)
+        }
+        for url in urls where url.isFileURL {
+            if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                let files = FileManager.default.enumerator(
+                    at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                while let file = files?.nextObject() as? URL { add(file) }
+            } else if FileManager.default.fileExists(atPath: url.path) {
+                add(url)
+            }
+        }
+        return result
+    }
+
+    /// Runs `work` off the main actor for up to `limit` items at once.
+    private static func forEachConcurrent<Item: Sendable, Output: Sendable>(
+        _ items: [Item], limit: Int,
+        work: @escaping @Sendable (Item) async -> Output,
+        handle: (Output) -> Void
+    ) async {
+        await withTaskGroup(of: Output.self) { group in
+            var remaining = items.makeIterator()
+            func addNext() {
+                guard let item = remaining.next() else { return }
+                group.addTask(priority: .utility) { await work(item) }
+            }
+            for _ in 0..<limit { addNext() }
+            while let output = await group.next() {
+                handle(output)
+                addNext()
+            }
+        }
+    }
+}

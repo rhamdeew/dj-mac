@@ -1,0 +1,63 @@
+import DJAudio
+import DJCore
+import SwiftUI
+
+struct MixView: View {
+    let dj: DJController
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let error = dj.outputError {
+                Label(error, systemImage: "speaker.slash.fill").foregroundStyle(.red)
+            }
+            ParallelWaveforms(dj: dj).frame(height: 170)
+            HStack(spacing: 12) {
+                DeckView(dj: dj, id: .a, shortcutsEnabled: !isTyping)
+                mixer
+                DeckView(dj: dj, id: .b, shortcutsEnabled: !isTyping)
+            }
+            .frame(height: 376)
+            LibraryView(dj: dj, isTyping: $isTyping)
+        }
+        .padding(12)
+        .background(Theme.background)
+    }
+
+    private var mixer: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 20) {
+                channel(.a)
+                channel(.b)
+            }
+            HStack(spacing: 8) {
+                Text("A").foregroundStyle(DeckID.a.color)
+                Fader(
+                    name: "Crossfader", value: dj.crossfader, range: -1...1, reset: 0, axis: .horizontal
+                ) { dj.send(.setCrossfader($0)) }
+                    .frame(height: 34)
+                Text("B").foregroundStyle(DeckID.b.color)
+            }
+            .font(.system(size: 13, weight: .bold))
+        }
+        .padding(16)
+        .frame(width: 200)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func channel(_ id: DeckID) -> some View {
+        let deck = dj.deck(id)
+        return VStack(spacing: 10) {
+            ForEach([EQBand.high, .mid, .low], id: \.self) { band in
+                Knob(name: String(describing: band).capitalized, value: deck.eq[band] ?? 0, tint: id.color) {
+                    dj.send(.setEQ(id, band, $0))
+                }
+            }
+            Fader(name: "Volume \(id.label)", value: deck.volume, range: 0...1, reset: 1, tint: id.color) {
+                dj.send(.setVolume(id, $0))
+            }
+            .frame(width: 40)
+            .frame(minHeight: 80)
+        }
+    }
+}

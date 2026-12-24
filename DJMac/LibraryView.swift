@@ -1,0 +1,168 @@
+import AppKit
+import DJAudio
+import DJCore
+import DJLibrary
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LibraryView: View {
+    let dj: DJController
+    @FocusState.Binding var isTyping: Bool
+
+    @State private var query = ""
+    @State private var selection: Set<Track.ID> = []
+    @State private var order = [KeyPathComparator(\Track.artist, comparator: .localizedStandard)]
+    @State private var isImporting = false
+    @State private var isDropTarget = false
+    @State private var editedTrack: Track?
+    @State private var bpmText = ""
+
+    private var library: Library { dj.library }
+
+    var body: some View {
+        let rows = library.search(query).sorted(using: order)
+        VStack(spacing: 0) {
+            toolbar(count: rows.count)
+            table(rows)
+                .overlay { emptyState(isEmpty: rows.isEmpty) }
+        }
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(.white, lineWidth: isDropTarget ? 2 : 0)
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            dj.send(.importFiles(urls))
+            return true
+        } isTargeted: { isDropTarget = $0 }
+        .fileImporter(
+            isPresented: $isImporting, allowedContentTypes: [.audio, .folder], allowsMultipleSelection: true
+        ) { result in
+            if case let .success(urls) = result { dj.send(.importFiles(urls)) }
+        }
+        .alert("Set BPM", isPresented: Binding(get: { editedTrack != nil }, set: { if !$0 { editedTrack = nil } }),
+               presenting: editedTrack) { track in
+            TextField("BPM", text: $bpmText)
+            Button("Set") {
+                if let bpm = Double(bpmText.replacingOccurrences(of: ",", with: ".")) {
+                    dj.send(.setBPM(track.id, bpm))
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { track in
+            Text("\(track.title)\nFrom \(Int(Library.bpmRange.lowerBound)) to \(Int(Library.bpmRange.upperBound)).")
+        }
+    }
+
+    private func toolbar(count: Int) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search title, artist or album", text: $query)
+                .textFieldStyle(.plain)
+                .focused($isTyping)
+                .onExitCommand {
+                    query = ""
+                    isTyping = false
+                }
+            if let error = library.error {
+                Text(error).foregroundStyle(.red).lineLimit(1).help(error)
+            } else if library.importing.isActive {
+                progress("Importing", library.importing)
+            } else if library.analyzing.isActive {
+                progress("Analyzing", library.analyzing)
+            } else {
+                Text("\(count) tracks").foregroundStyle(.secondary)
+            }
+            Button("Import…") { isImporting = true }
+        }
+        .padding(12)
+        .background {
+            Button("Search") { isTyping = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
+        }
+    }
+
+    private func progress(_ label: String, _ progress: Library.Progress) -> some View {
+        HStack(spacing: 8) {
+            Text("\(label) \(progress.done) of \(progress.total)").monospacedDigit()
+            ProgressView(value: Double(progress.done), total: Double(progress.total)).frame(width: 100)
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private func table(_ rows: [Track]) -> some View {
+        Table(of: Track.self, selection: $selection, sortOrder: $order) {
+            TableColumn("Title", value: \.title, comparator: .localizedStandard) { track in
+                HStack(spacing: 6) {
+                    ForEach(DeckID.allCases.filter { dj.deck($0).url?.standardizedFileURL == track.url }, id: \.self) {
+                        Text($0.label).font(.system(size: 10, weight: .bold)).foregroundStyle(.black)
+                            .frame(width: 16, height: 16)
+                            .background($0.color, in: RoundedRectangle(cornerRadius: 3))
+                    }
+                    Text(track.title)
+                }
+            }
+            .width(min: 160, ideal: 380)
+            TableColumn("Artist", value: \.artist, comparator: .localizedStandard)
+                .width(min: 100, ideal: 220)
+            TableColumn("BPM", value: \.sortBPM) { track in
+                Text(track.bpm.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "–")
+                    .monospacedDigit()
+                    .foregroundStyle(track.bpm == nil ? .secondary : .primary)
+            }
+            .width(60)
+            TableColumn("Time", value: \.duration) { track in
+                Text(Duration.seconds(track.duration), format: .time(pattern: .minuteSecond)).monospacedDigit()
+            }
+            .width(60)
+            TableColumn("Album", value: \.album, comparator: .localizedStandard)
+                .width(min: 80, ideal: 200)
+        } rows: {
+            ForEach(rows) { track in
+                TableRow(track).draggable(track.url)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .contextMenu(forSelectionType: Track.ID.self) { ids in
+            menu(ids)
+        } primaryAction: { ids in
+            guard let track = ids.first.flatMap(library.track), let deck = dj.freeDeck else { return NSSound.beep() }
+            dj.send(.load(deck, track.url))
+        }
+        .onDeleteCommand { dj.send(.removeTracks(Array(selection))) }
+    }
+
+    @ViewBuilder private func menu(_ ids: Set<Track.ID>) -> some View {
+        let tracks = ids.compactMap(library.track)
+        if tracks.count == 1, let track = tracks.first {
+            Button("Load on Deck A") { dj.send(.load(.a, track.url)) }
+            Button("Load on Deck B") { dj.send(.load(.b, track.url)) }
+            Divider()
+            Button("Set BPM…") {
+                bpmText = track.bpm.map { $0.formatted(.number.grouping(.never)) } ?? ""
+                editedTrack = track
+            }
+        }
+        if !tracks.isEmpty {
+            Button("Double BPM") { scaleBPM(tracks, by: 2) }
+            Button("Halve BPM") { scaleBPM(tracks, by: 0.5) }
+            Button("Detect BPM and Beats Again") { dj.send(.redetectBPM(tracks.map(\.id))) }
+            Divider()
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(tracks.map(\.url)) }
+            Button("Remove from Library") { dj.send(.removeTracks(tracks.map(\.id))) }
+        }
+    }
+
+    private func scaleBPM(_ tracks: [Track], by factor: Double) {
+        for track in tracks {
+            if let bpm = track.bpm { dj.send(.setBPM(track.id, bpm * factor)) }
+        }
+    }
+
+    @ViewBuilder private func emptyState(isEmpty: Bool) -> some View {
+        if library.tracks.isEmpty, !library.importing.isActive {
+            Text("Drop a music folder here, or choose Import").foregroundStyle(.secondary)
+        } else if isEmpty, !query.isEmpty {
+            Text("No tracks match “\(query)”").foregroundStyle(.secondary)
+        }
+    }
+}

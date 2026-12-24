@@ -1,0 +1,20 @@
+# DJ Mac plan
+
+1. [x] **Two decks**: load, play, seek, tempo, volume, 3-band EQ, crossfader
+2. [x] **Library**: import files and folders, search, BPM detection and correction
+3. [ ] **Performance features**
+   - [x] Parallel scrolling waveforms with beat lines
+   - [x] On-screen jogs: scratch and nudge
+   - [x] Sync: match tempo and beat position to the deck being heard
+     - [x] Tempo blend: fading over glides to the next track's original speed (like djay "Blend Tempo", Pioneer "Smart Fader")
+   - [x] Key lock: keep pitch when tempo changes
+   - [ ] Cue points (saved per track) and beat loops
+   - [ ] Effects: filter, echo, reverb, flanger
+   - [ ] Two outputs: main mix and headphones on separate devices (e.g. Mac speakers + earphones)
+     - Pick a device for each; keep playing if one is unplugged
+     - Cue button per deck to preview it in the headphones, plus headphone volume and cue/main blend
+     - Keep the two devices in time (each has its own clock); Bluetooth headphones will lag
+4. [ ] **Numark DJ2GO2**: jogs, faders, pads, LEDs, hot-plug, its built-in main and headphone outputs
+5. [ ] **MCP server and skill**: an agent picks tracks and plans transitions; the app times them
+
+Later: recording, stems, streaming services, Serato/djay import, more than two decks.
