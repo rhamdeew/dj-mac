@@ -93,6 +93,24 @@ struct AutoMixTests {
         #expect(abs(dj.currentBPM(.b)! - 126) < 0.001)
     }
 
+    @Test(arguments: [0.5, 2.0])
+    func blendCountsOutgoingBeatsAcrossTempoRatios(ratio: Double) async throws {
+        let bpm = ratio == 2 ? 72.0 : 144.0
+        let first = try await track(bpm: bpm, firstBeat: 0.1)
+        let second = try await track(bpm: bpm * ratio, firstBeat: 0.3)
+        let start = 0.1 + 4 * 60 / bpm
+        try mixer.add(MixStep(trackID: first))
+        try mixer.add(MixStep(trackID: second, style: .blend, beats: 16, startAt: start, entryAt: 0.3))
+        try await run(upTo: 15) { (mixer.progress?.beat ?? 0) >= 8 }
+        let progress = try #require(mixer.progress)
+        #expect(progress.style == .blend)
+        #expect(abs((dj.position(.a) - start) * bpm / 60 - 8) < 0.2)
+        #expect(abs((dj.position(.b) - 0.3) * bpm * ratio / 60 - 8 * ratio) < 0.2 * ratio)
+        try await run(upTo: 10) { !mixer.isInTransition }
+        #expect(!dj.deck(.a).isPlaying && dj.deck(.b).isPlaying)
+        #expect(abs((dj.position(.b) - 0.3) * bpm / 60 - 16) < 0.2)
+    }
+
     /// Four-bar blocks of a 120 BPM track, given by their bass level.
     private func map(_ lows: [Float]) -> SongMap {
         var waveform = WaveformDetail()
