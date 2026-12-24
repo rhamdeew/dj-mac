@@ -101,6 +101,29 @@ public final class AutoMixer {
     /// Since which position the current track has had the floor, and for how long it should.
     @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double)?
     @ObservationIgnored private var lastStyle: MixStyle?
+    private enum Accent: CaseIterable {
+        case flanger, filter, echo
+
+        var beats: Double { self == .echo ? 2 : 8 }
+        var effect: Effect? {
+            switch self {
+            case .flanger: .flanger
+            case .filter: nil
+            case .echo: .echo
+            }
+        }
+
+        func depth(left: Double) -> Double {
+            switch self {
+            case .flanger: 0.38 * min(1, (8 - left) / 2, left / 2)
+            case .filter: 0.32 * min((8 - left) / 6, left / 2)
+            case .echo: 0.30 * min(1, (2 - left) * 2)
+            }
+        }
+    }
+
+    @ObservationIgnored private var accent: (deck: DeckID, kind: Accent, savedAmount: Double, depth: Double)?
+    @ObservationIgnored private var nextAccent = 0
 
     /// Larger speed changes than this sound wrong in a long blend.
     private static let widestStretch = 0.12
@@ -153,6 +176,7 @@ public final class AutoMixer {
     /// Stops the music and forgets the queue.
     public func stop() throws {
         try requireControl()
+        endAccent()
         dropQueue()
         transition = nil
         for deck in DeckID.allCases { dj.perform(.pause(deck)) }
@@ -201,6 +225,7 @@ public final class AutoMixer {
 
     public func handBack() {
         guard control == .user else { return }
+        endAccent()
         control = queue.isEmpty ? .idle : .mixing
         changes += 1
     }
@@ -213,6 +238,7 @@ public final class AutoMixer {
         guard control == .mixing else { return }
         if let transition { return advance(transition) }
         let playing = DeckID.allCases.filter { dj.deck($0).isPlaying }
+        if playing.count == 1 { updateAccent(on: playing[0]) } else { endAccent() }
         guard let step = queue.first else {
             if playing.isEmpty { control = .idle }
             return
@@ -232,6 +258,61 @@ public final class AutoMixer {
         self.plan = plan
         // On time to the sample for hard starts; soft ones may begin a moment late, as they are silent at first.
         if dj.position(old) >= plan.start - (plan.style == .cut ? Self.lead : 0) { begin(step, plan, from: old) }
+    }
+
+    // MARK: Effects between transitions
+
+    /// Finish on an eight-bar boundary, leaving at least one bar clear before the next mix.
+    private func updateAccent(on deck: DeckID) {
+        guard let floor, floor.deck == deck, let grid = dj.beatGrid(deck) else { return endAccent() }
+        let period = 60 / grid.bpm
+        let now = dj.position(deck)
+        let beat = (now - grid.firstBeat) / period
+        let boundary = (beat / 32).rounded(.up) * 32
+        let end = grid.firstBeat + boundary * period
+        let limit = min(plan?.start ?? .infinity, dj.deck(deck).duration)
+        // Skip the opening and leave a full phrase dry between accents.
+        let first = (((floor.since - grid.firstBeat) / period + 24) / 32).rounded(.up) * 32
+        let left = boundary - beat
+        guard boundary >= first, (boundary - first).truncatingRemainder(dividingBy: 64) == 0,
+              left > 0, left <= 8, end + 4 * period <= limit else { return endAccent() }
+
+        let kind = accent?.kind ?? Accent.allCases[nextAccent]
+        let depth = kind.depth(left: left)
+        if accent == nil {
+            let state = dj.deck(deck)
+            // Avoid joining halfway through a sweep after a long transition.
+            guard left <= kind.beats, left > kind.beats - 0.5,
+                  state.effects.isEmpty, state.filter == 0 else { return }
+            accent = (deck, kind, state.effectAmount, depth)
+            nextAccent = (nextAccent + 1) % Accent.allCases.count
+            if let effect = kind.effect {
+                dj.perform(.setEffectAmount(deck, depth))
+                dj.perform(.setEffect(deck, effect, true))
+                return
+            }
+        }
+        accent?.depth = depth
+        if kind == .filter {
+            dj.perform(.setFilter(deck, depth))
+        } else if dj.deck(deck).effectAmount != depth {
+            dj.perform(.setEffectAmount(deck, depth))
+        }
+    }
+
+    private func endAccent() {
+        guard let accent else { return }
+        self.accent = nil
+        // On hand-back, preserve any controls the user moved during the accent.
+        let state = dj.deck(accent.deck)
+        if let effect = accent.kind.effect {
+            if state.effects.contains(effect) { dj.perform(.setEffect(accent.deck, effect, false)) }
+            if state.effectAmount == accent.depth {
+                dj.perform(.setEffectAmount(accent.deck, accent.savedAmount))
+            }
+        } else if state.filter == accent.depth {
+            dj.perform(.setFilter(accent.deck, 0))
+        }
     }
 
     /// Loads the track on the deck that is not playing. Returns the deck once it is ready.
@@ -347,6 +428,7 @@ public final class AutoMixer {
     // MARK: Transitions
 
     private func begin(_ step: MixStep, _ plan: Plan, from old: DeckID) {
+        endAccent()
         let new = old.other
         resetMixer(new)
         dj.perform(.setCrossfader(side(old)))

@@ -24,5 +24,6 @@
    - [x] Mix like a DJ: about 90 seconds per track, leave on a phrase or breakdown, land the next drop on the handover
    - [x] Transitions: bass swap, filter, loop roll, blend, echo out, cut; `auto` varies them
    - [x] Controls glide and glow while the agent moves them, with a transition progress bar
+   - [x] Add short flanger, filter and echo accents between transitions, timed to the beat grid
 
 Later: recording, stems, streaming services, Serato/djay import, more than two decks.

@@ -21,11 +21,11 @@ struct AutoMixTests {
         dj = DJController(engine: engine, library: library)
     }
 
-    /// A 24-second tone in the library, with a hand-made beat grid.
-    private func track(bpm: Double, firstBeat: Double = 0) async throws -> Track.ID {
+    /// A tone in the library, with a hand-made beat grid.
+    private func track(bpm: Double, firstBeat: Double = 0, seconds: Int = 24) async throws -> Track.ID {
         let url = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(path: "\(UUID().uuidString).caf")
         let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
-        let count = 24 * 44_100
+        let count = seconds * 44_100
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
         buffer.frameLength = AVAudioFrameCount(count)
         for i in 0..<count { buffer.floatChannelData![0][i] = 0.3 * sinf(Float(i) * 0.06) }
@@ -196,6 +196,47 @@ struct AutoMixTests {
             return mixer.played.count == 4 && !mixer.isInTransition
         }
         #expect(styles == [.bassSwap, .filter, .echo])
+    }
+
+    @Test func accentsFollowPhrasesEvenOnTheLastTrack() async throws {
+        let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 86)
+        dj.perform(.setEffectAmount(.a, 0.65))
+        try mixer.add(MixStep(trackID: id, entryAt: 0.3))
+        try await run(upTo: 1) { mixer.queue.isEmpty }
+        func at(_ seconds: Double) async throws {
+            dj.perform(.seek(.a, seconds))
+            try await run(upTo: 0.15)
+        }
+        try await at(12.3)
+        try await at(14.3)
+        #expect(dj.deck(.a).effects == [.flanger] && dj.deck(.a).effectAmount == 0.38)
+        try await at(16.3)
+        #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.65)
+        try await at(28.3)
+        try await at(30.3)
+        #expect(dj.deck(.a).filter == 0 && dj.deck(.a).effects.isEmpty)
+        try await at(44.3)
+        try await at(47.3)
+        #expect(dj.deck(.a).filter > 0.25)
+        try await at(48.3)
+        #expect(dj.deck(.a).filter == 0)
+        try await at(79.3)
+        #expect(dj.deck(.a).effects == [.echo])
+        try await at(80.3)
+        #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.65)
+    }
+
+    @Test func takeoverFreezesAnAccent() async throws {
+        try mixer.add(MixStep(trackID: try await track(bpm: 120)))
+        try await run(upTo: 1) { mixer.queue.isEmpty }
+        dj.perform(.seek(.a, 12))
+        try await run(upTo: 0.5)
+        #expect(dj.deck(.a).effects == [.flanger])
+        dj.send(.setEffectAmount(.a, 0.75))
+        try await run(upTo: 1)
+        #expect(mixer.control == .user && dj.deck(.a).effectAmount == 0.75)
+        mixer.handBack()
+        #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.75)
     }
 
     @Test func touchingAControlTakesOver() async throws {
