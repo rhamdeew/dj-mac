@@ -171,7 +171,7 @@ To make a DMG with the agent helper and skill inside, run `scripts/make-dmg.sh`.
 
 ### Releases
 
-GitHub Actions tests every push to `main` and every pull request, and attaches a DMG to the run. Pushing a version tag publishes a release with the DMG:
+GitHub Actions tests every push to `main` and every pull request, and attaches a DMG to the run. Pushing a version tag creates a release right away and adds the DMG once the tests pass:
 
 ```sh
 git tag v0.1

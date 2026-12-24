@@ -89,7 +89,7 @@ You need part 1, Android 12 or later, a phone with a USB MIDI mode, and a USB ca
 
 ### Set up once
 
-1. Build and install the Android app. There is no ready-made download yet, so follow [its build steps](https://github.com/rhamdeew/dj-mac-controller#build).
+1. On the phone, download the APK from [Releases](https://github.com/rhamdeew/dj-mac-controller/releases) and open it. Allow installs from your browser when Android asks.
 2. Connect the phone to the Mac, tap Android's USB notification and choose **MIDI**.
 3. On the Mac, open **Audio MIDI Setup** and choose **Window > Show MIDI Studio**.
 4. Double-click the phone and rename it to `DJ2GO2 Phone`. DJ Mac only accepts controllers with `DJ2GO2` in their name.
