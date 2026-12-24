@@ -24,6 +24,8 @@ public final class Library {
     @ObservationIgnored private var idByPath: [String: Track.ID] = [:]
     @ObservationIgnored private var pathsBeingImported: Set<String> = []
     @ObservationIgnored private var analysisQueue: [Track.ID] = []
+    @ObservationIgnored private var activeAnalysis: Set<Track.ID> = []
+    @ObservationIgnored private var failedAnalysis: Set<Track.ID> = []
     @ObservationIgnored private var analysis: Task<Void, Never>?
 
     /// - Parameter path: database file, or ":memory:" for a temporary library.
@@ -124,6 +126,9 @@ public final class Library {
 
     /// Runs detection again, replacing tagged and manual values.
     public func redetectBPM(_ ids: Set<Track.ID>) {
+        // Invalidate both running jobs and results still waiting in the save batch.
+        activeAnalysis.subtract(ids)
+        failedAnalysis.subtract(ids)
         save(ids.compactMap(track).map {
             var track = $0
             track.bpm = nil
@@ -137,7 +142,7 @@ public final class Library {
 
     /// Finds musical keys, BPM and beat positions in the background for every track not analyzed yet.
     public func analyzeMissing() {
-        let queued = Set(analysisQueue)
+        let queued = Set(analysisQueue).union(activeAnalysis).union(failedAnalysis)
         let missing = tracks.filter { !$0.isAnalyzed && !queued.contains($0.id) }.map(\.id)
         guard !missing.isEmpty else { return }
         if !analyzing.isActive { analyzing = Progress() }
@@ -155,6 +160,8 @@ public final class Library {
     private func analyzeQueue() async {
         let jobs = analysisQueue.compactMap { id in track(id).map { (id: id, url: $0.url, bpm: $0.bpm) } }
         analyzing.done += analysisQueue.count - jobs.count // removed meanwhile
+        analysisQueue.removeAll()
+        activeAnalysis = Set(jobs.map(\.id))
         var results: [Track] = []
         var lastSave = ContinuousClock.now
         let limit = max(ProcessInfo.processInfo.activeProcessorCount / 3, 1)
@@ -162,7 +169,7 @@ public final class Library {
         func flush() {
             // A manual edit can also land while a completed analysis waits in this batch.
             save(results.compactMap { result in
-                guard let current = track(result.id) else { return nil }
+                guard activeAnalysis.contains(result.id), let current = track(result.id) else { return nil }
                 var merged = result
                 if current.bpmSource == .manual {
                     merged.bpm = current.bpm
@@ -171,8 +178,7 @@ public final class Library {
                 merged.firstBeat = current.firstBeat ?? result.firstBeat
                 return merged
             })
-            let finished = Set(results.map(\.id))
-            analysisQueue.removeAll { finished.contains($0) }
+            activeAnalysis.subtract(results.map(\.id))
             results = []
             lastSave = .now
         }
@@ -181,11 +187,16 @@ public final class Library {
             (id: job.id, analysis: try? BPMDetector.analyze(url: job.url, knownBPM: job.bpm))
         } handle: { result in
             self.analyzing.done += 1
-            guard var track = self.track(result.id) else { return }
+            guard self.activeAnalysis.contains(result.id), var track = self.track(result.id) else { return }
+            guard let analysis = result.analysis else {
+                // Keep previous metadata. Retry on next launch or explicit re-detection.
+                self.failedAnalysis.insert(result.id)
+                return
+            }
             track.isAnalyzed = true
             // Keep values the user set while this was running.
-            track.key = result.analysis?.key
-            if let grid = result.analysis?.grid {
+            track.key = analysis.key
+            if let grid = analysis.grid {
                 if track.bpm == nil {
                     track.bpm = grid.bpm
                     track.bpmSource = .detected
@@ -197,8 +208,7 @@ public final class Library {
             if ContinuousClock.now - lastSave > .milliseconds(500) { flush() }
         }
         flush()
-        let handled = Set(jobs.map(\.id))
-        analysisQueue.removeAll { handled.contains($0) || track($0) == nil }
+        activeAnalysis.removeAll()
     }
 
     // MARK: Internals

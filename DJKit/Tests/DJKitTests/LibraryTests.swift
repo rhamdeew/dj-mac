@@ -38,6 +38,59 @@ private func temporaryFolder() throws -> URL {
 
 @MainActor
 struct LibraryTests {
+    @Test func redetectDiscardsRunningTaggedAnalysis() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "wrong-tag.caf")
+        try drums(bpm: 124, seconds: 20, to: url)
+        let path = folder.appending(path: "library.sqlite").path
+        let track = Track(url: url, title: "Test", artist: "", album: "", duration: 20,
+                          bpm: 100, bpmSource: .tag, isAnalyzed: false)
+        let id = try LibraryStore(path: path).insert([track])[0].id
+        let library = try Library(path: path)
+        library.analyzeMissing()
+        // Let the already scheduled main-actor task snapshot the tagged tempo.
+        await Task { @MainActor in }.value
+        library.redetectBPM([id])
+        await library.waitForAnalysis()
+        let saved = try #require(try Library(path: path).track(id))
+        #expect(saved.bpm == 124 && saved.bpmSource == .detected)
+        #expect(saved.firstBeat != nil && !library.analyzing.isActive)
+    }
+
+    @Test func unavailableTrackKeepsKeyAndRetriesAfterReopen() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "library.sqlite").path
+        let url = folder.appending(path: "offline.caf")
+        var track = Track(url: url, title: "Test", artist: "", album: "", duration: 20,
+                          bpm: nil, bpmSource: nil, isAnalyzed: false)
+        track.key = MusicalKey(rawValue: 9)
+        let id = try LibraryStore(path: path).insert([track])[0].id
+        let library = try Library(path: path)
+        library.analyzeMissing()
+        await library.waitForAnalysis()
+        #expect(library.track(id)?.key == track.key && library.track(id)?.isAnalyzed == false)
+        #expect(library.analyzing.done == 1 && !library.analyzing.isActive)
+        let reopened = try Library(path: path)
+        #expect(reopened.track(id)?.key == track.key)
+        try drums(bpm: 120, seconds: 20, to: url)
+        reopened.analyzeMissing()
+        await reopened.waitForAnalysis()
+        #expect(reopened.track(id)?.bpm == 120 && reopened.track(id)?.isAnalyzed == true)
+    }
+
+    @Test func keyColumnFollowsCamelotOrder() {
+        var track = Track(url: URL(filePath: "/test"), title: "", artist: "", album: "", duration: 0,
+                          bpm: nil, bpmSource: nil, isAnalyzed: false)
+        let tracks = (0..<24).map { value in
+            track.key = MusicalKey(rawValue: value)
+            return track
+        }
+        let sorted = tracks.sorted { $0.sortKey < $1.sortKey }.compactMap { $0.key?.wheel }
+        #expect(sorted == (1...12).flatMap { ["\($0)A", "\($0)B"] })
+    }
+
     @Test func keyDetectionAndCompatibility() throws {
         let detector = try #require(KeyDetector())
         // Independent frequency probes, each in its own FFT frame.

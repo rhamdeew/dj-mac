@@ -6,9 +6,11 @@ Reviewed on 2026-12-24. Covers the 10 commits after `57a1764`: 29 files, +980 / 
 
 Line numbers refer to `d4e714f`. Uncommitted work is not covered.
 
+**Follow-up:** All four findings reproduced in regression tests. All four tests pass after the fixes.
+
 ## Fix
 
-### [ ] 1. REV stays on after "Let Agent Mix"
+### [x] 1. REV stays on after "Let Agent Mix"
 
 - **Where:** `DJKit/Sources/DJCore/AutoMixer.swift:227` (`handBack`) and `:351` (`resetMixer`)
 - **From:** `012966e`
@@ -16,7 +18,7 @@ Line numbers refer to `d4e714f`. Uncommitted work is not covered.
 - **Confirmed:** REV was latched on the playing deck, then the mix was handed back. The deck was still reversed 5 seconds later and during the next transition.
 - **Fix:** send `.setReverse(deck, false)` for both decks in `handBack()`.
 
-### [ ] 2. Re-detecting BPM during analysis brings the old BPM back
+### [x] 2. Re-detecting BPM during analysis brings the old BPM back
 
 - **Where:** `DJKit/Sources/DJLibrary/Library.swift:126` (`redetectBPM`) and `:181` (`analyzeQueue`)
 - **From:** older than this range. `194373a` makes it easier to hit, because it re-analyzes the whole library on first launch.
@@ -26,16 +28,16 @@ Line numbers refer to `d4e714f`. Uncommitted work is not covered.
 
 ## Smaller issues
 
-Both were found by reading the code and were not reproduced.
+Both were originally found by inspection. Regression tests reproduced both on the current branch.
 
-### [ ] 3. A failed analysis clears the key for good
+### [x] 3. A failed analysis clears the key for good
 
 - **Where:** `DJKit/Sources/DJLibrary/Library.swift:187`
 - **From:** `194373a`
 - **Problem:** if the file can't be read, such as on an unplugged drive, the track is marked analyzed with no key. It is not retried until the user re-detects it.
 - **Fix:** keep the old key and leave the track unanalyzed when `result.analysis` is nil. Retry on the next launch, not right away, to avoid a loop.
 
-### [ ] 4. The Key column sorts in the wrong order
+### [x] 4. The Key column sorts in the wrong order
 
 - **Where:** `DJKit/Sources/DJLibrary/Track.swift:22` (`sortKey`)
 - **From:** `194373a`

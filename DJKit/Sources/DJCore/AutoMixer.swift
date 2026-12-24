@@ -231,6 +231,10 @@ public final class AutoMixer {
     public func handBack() {
         guard control == .user else { return }
         endAccent()
+        for deck in DeckID.allCases {
+            dj.perform(.setReverse(deck, false))
+            dj.perform(.setSlipPad(deck, nil))
+        }
         control = queue.isEmpty ? .idle : .mixing
         changes += 1
     }

@@ -294,6 +294,18 @@ struct AutoMixTests {
         #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.75)
     }
 
+    @Test func handBackReleasesLatchedReverseOnBothDecks() async throws {
+        for _ in 0..<3 { try mixer.add(MixStep(trackID: try await track(bpm: 120), startAt: 4)) }
+        try await run(upTo: 10) { mixer.isInTransition }
+        try await run(upTo: 2)
+        for deck in DeckID.allCases { dj.send(.setReverse(deck, true)) }
+        try await run(upTo: 0.25)
+        #expect(mixer.control == .user && dj.deck(.a).isReversing && dj.deck(.b).isReversing)
+        mixer.handBack()
+        try await run(upTo: 0.25)
+        #expect(mixer.control == .mixing && !engine.isReversing(.a) && !engine.isReversing(.b))
+    }
+
     @Test func touchingAControlTakesOver() async throws {
         let ids = [try await track(bpm: 120), try await track(bpm: 120), try await track(bpm: 120)]
         for id in ids { try mixer.add(MixStep(trackID: id, beats: 16, startAt: id == ids[1] ? 4 : nil)) }

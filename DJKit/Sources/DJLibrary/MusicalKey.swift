@@ -12,6 +12,7 @@ public struct MusicalKey: RawRepresentable, Equatable, Sendable {
 
     private var minor: Bool { rawValue >= 12 }
     private var number: Int { (7 + 7 * (rawValue + (minor ? 3 : 0))) % 12 + 1 }
+    var wheelOrder: Int { number * 2 + (minor ? 0 : 1) }
     public var wheel: String { "\(number)\(minor ? "A" : "B")" }
     public var name: String {
         let names = ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
