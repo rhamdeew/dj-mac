@@ -50,8 +50,16 @@ private struct StemPad: View {
     }
 
     var body: some View {
-        Text(name)
-            .font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+        VStack(spacing: 1) {
+            Text(name).font(.system(size: 11, weight: .semibold))
+            HStack(spacing: 2) {
+                Image(systemName: "arrow.up.arrow.down")
+                Text(level > 0 ? "\(Int((level * 100).rounded()))%" : "MUTE")
+            }
+            .font(.system(size: 9, weight: .bold)).monospacedDigit()
+            .accessibilityHidden(true)
+        }
+            .lineLimit(1).minimumScaleFactor(0.75)
             .foregroundStyle(level > 0 ? Color.white : .secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {

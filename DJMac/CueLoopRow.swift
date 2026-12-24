@@ -13,27 +13,30 @@ struct CueLoopRow: View {
 
     var body: some View {
         let deck = dj.deck(id)
-        HStack(spacing: 5) {
-            cueButton
-            Spacer(minLength: 4)
-            ForEach(0..<Track.hotCueSlots, id: \.self) { hotCue($0) }
-            Spacer(minLength: 4)
-            sizeButton("Halve loop", icon: "minus", deck: deck, offset: -1)
-            loopButton(deck)
-            sizeButton("Double loop", icon: "plus", deck: deck, offset: 1)
+        GeometryReader { geo in
+            let compact = geo.size.width < 306
+            HStack(spacing: compact ? 2 : 5) {
+                cueButton(width: compact ? 49 : 52)
+                Spacer(minLength: 0)
+                ForEach(0..<Track.hotCueSlots, id: \.self) { hotCue($0, width: compact ? 23 : 26) }
+                Spacer(minLength: 0)
+                sizeButton("Halve loop", icon: "minus", deck: deck, offset: -1)
+                loopButton(deck, width: compact ? 52 : 62)
+                sizeButton("Double loop", icon: "plus", deck: deck, offset: 1)
+            }
         }
-        .frame(height: 28)
+        .frame(height: PadLabel.height)
         .disabled(!deck.isLoaded)
-        .opacity(deck.isLoaded ? 1 : 0.4)
     }
 
-    private var cueButton: some View {
-        PadLabel(text: "Cue", width: 44, color: id.color, isLit: isCueHeld)
+    private func cueButton(width: CGFloat) -> some View {
+        PadLabel(.cue, text: "Cue", width: width, color: id.color, isLit: isCueHeld)
             .gesture(DragGesture(minimumDistance: 0).updating($isCueHeld) { _, held, _ in held = true })
             .onChange(of: isCueHeld) { _, held in dj.send(held ? .cueDown(id) : .cueUp(id)) }
             .help("Playing: return to the cue point and stop. Stopped: set the cue point, or hold to preview from it.")
             .accessibilityElement()
             .accessibilityLabel("Cue \(id.label)")
+            .accessibilityHint("Click to set or return to cue. Hold at the cue point to preview.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
                 dj.send(.cueDown(id))
@@ -41,11 +44,11 @@ struct CueLoopRow: View {
             }
     }
 
-    private func hotCue(_ slot: Int) -> some View {
+    private func hotCue(_ slot: Int, width: CGFloat) -> some View {
         let isSet = dj.track(on: id)?.hotCues[slot] != nil
         let key: KeyEquivalent = id == .a ? ["1", "2", "3", "4"][slot] : ["7", "8", "9", "0"][slot]
         return Button { dj.send(.hotCue(id, slot)) } label: {
-            PadLabel(text: "\(slot + 1)", width: 28, color: cueColors[slot], isLit: isSet, glows: false)
+            PadLabel(.hotCue, text: "\(slot + 1)", width: width, color: cueColors[slot], isLit: isSet)
         }
         .buttonStyle(.plain)
         .keyboardShortcut(shortcutsEnabled ? KeyboardShortcut(key, modifiers: []) : nil)
@@ -54,10 +57,10 @@ struct CueLoopRow: View {
         .accessibilityLabel(isSet ? "Hot cue \(slot + 1)" : "Set hot cue \(slot + 1)")
     }
 
-    private func loopButton(_ deck: DeckState) -> some View {
+    private func loopButton(_ deck: DeckState, width: CGFloat) -> some View {
         let beats = deck.loopBeats < 1 ? "1/\(Int(1 / deck.loopBeats))" : String(Int(deck.loopBeats))
         return Button { dj.send(.toggleLoop(id)) } label: {
-            PadLabel(text: "Loop \(beats)", width: 62, color: id.color, isLit: deck.loop != nil)
+            PadLabel(.toggle, text: "Loop \(beats)", width: width, color: id.color, isLit: deck.loop != nil)
         }
         .buttonStyle(.plain)
         .disabled(dj.beatGrid(id) == nil)
@@ -70,33 +73,12 @@ struct CueLoopRow: View {
         let sizes = DJController.loopLengths
         let index = (sizes.firstIndex(of: deck.loopBeats) ?? sizes.startIndex) + offset
         return Button { dj.send(.setLoopBeats(id, sizes[index])) } label: {
-            Image(systemName: icon).font(.system(size: 11, weight: .bold)).frame(width: 20, height: 28)
+            Image(systemName: icon).font(.system(size: 11, weight: .bold)).frame(width: 18, height: PadLabel.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!sizes.indices.contains(index))
         .help(name)
         .accessibilityLabel(name)
-    }
-}
-
-struct PadLabel: View {
-    let text: String
-    let width: CGFloat
-    let color: Color
-    let isLit: Bool
-    /// Light up while an agent has it switched on.
-    var glows = true
-    @Environment(\.isAutomated) private var isAutomated
-
-    var body: some View {
-        Text(text).font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(isLit ? .black : color)
-            .frame(width: width, height: 28)
-            .background(isLit ? color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color, lineWidth: 1.5))
-            .shadow(color: isAutomated && isLit && glows ? color.opacity(0.8) : .clear, radius: 6)
-            .animation(isAutomated ? .smooth(duration: 0.25) : nil, value: isLit)
-            .contentShape(Rectangle())
     }
 }

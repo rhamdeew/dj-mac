@@ -21,13 +21,18 @@ struct EffectsRow: View {
     var body: some View {
         let deck = dj.deck(id)
         VStack(spacing: 7) {
-            switches(deck)
+            switches
             HStack(spacing: 4) {
-                Picker("Pads", selection: Binding(get: { selectedMode }, set: { mode = $0 })) {
-                    ForEach(Mode.allCases.filter { $0 != .stems || dj.stemsEnabled }, id: \.self) { Text($0.rawValue).tag($0) }
+                VStack(spacing: 0) {
+                    Picker("Pads", selection: Binding(get: { selectedMode }, set: { mode = $0 })) {
+                        ForEach(Mode.allCases.filter { $0 != .stems || dj.stemsEnabled }, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 67)
+                    .help("Choose effects, slip rolls, beat slices or stems")
+                    if selectedMode == .slice {
+                        Text("HOLD").font(.system(size: 9, weight: .bold)).foregroundStyle(id.color)
+                    }
                 }
-                .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 67)
-                .help("Choose effects, slip rolls, beat slices or stems")
                 GeometryReader { geo in
                     let count: CGFloat = selectedMode == .slice ? 8 : 4
                     let width = max(1, (geo.size.width + 3) / count - 3)
@@ -39,7 +44,7 @@ struct EffectsRow: View {
                             toggle(.phaser, "Phaser", width)
                             toggle(.pingPong, "Ping", width)
                             Button { dj.send(.brakeEcho(id)) } label: {
-                                PadLabel(text: "Brake", width: width, color: id.color, isLit: deck.isBraking)
+                                PadLabel(.tap, text: "Brake", width: width, color: id.color, isLit: deck.isBraking)
                             }
                             .buttonStyle(.plain)
                             .disabled(!deck.isPlaying)
@@ -58,7 +63,7 @@ struct EffectsRow: View {
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(height: 28)
+                .frame(height: PadLabel.height)
             }
         }
         .onChange(of: dj.stemsEnabled) { _, enabled in
@@ -69,27 +74,30 @@ struct EffectsRow: View {
 
     private var selectedMode: Mode { mode == .stems && !dj.stemsEnabled ? .fx : mode }
 
-    private func switches(_ deck: DeckState) -> some View {
-        HStack(spacing: 5) {
-            toggle(.echo, "Echo", 46)
-            toggle(.reverb, "Reverb", 53)
-            toggle(.flanger, "Flanger", 54)
-            ReversePad(dj: dj, id: id)
-            Fader(
-                name: "Effect amount \(id.label)", value: deck.effectAmount, range: 0...1, reset: 0.5,
-                axis: .horizontal, tint: id.color
-            ) { dj.send(.setEffectAmount(id, $0)) }
+    private var switches: some View {
+        GeometryReader { geo in
+            let compact = geo.size.width < 288
+            HStack(spacing: compact ? 3 : 5) {
+                toggle(.echo, "Echo", compact ? 36 : 46)
+                toggle(.reverb, "Reverb", compact ? 42 : 53)
+                toggle(.flanger, "Flanger", compact ? 43 : 54)
+                ReversePad(dj: dj, id: id)
+                Fader(
+                    name: "Effect amount \(id.label)", value: dj.deck(id).effectAmount, range: 0...1, reset: 0.5,
+                    axis: .horizontal, tint: id.color
+                ) { dj.send(.setEffectAmount(id, $0)) }
+            }
         }
-        .frame(height: 28)
+        .frame(height: PadLabel.height)
     }
 
     private func toggle(_ effect: Effect, _ title: String, _ width: CGFloat) -> some View {
         let on = dj.deck(id).effects.contains(effect)
         return Button { dj.send(.setEffect(id, effect, !on)) } label: {
-            PadLabel(text: title, width: width, color: id.color, isLit: on)
+            PadLabel(.toggle, text: title, width: width, color: id.color, isLit: on)
         }
         .buttonStyle(.plain)
-        .help(Self.help[effect] ?? "")
+        .help("Click to toggle. " + (Self.help[effect] ?? ""))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -110,7 +118,7 @@ private struct MomentaryPad: View {
 
     var body: some View {
         let active = dj.deck(id).slipPad == pad
-        PadLabel(text: text, width: width, color: id.color, isLit: active)
+        PadLabel(behavior, text: text, width: width, color: id.color, isLit: active)
             .gesture(DragGesture(minimumDistance: 0).updating($held) { _, down, _ in down = true })
             .onChange(of: held) { _, down in
                 if down { dj.send(.setSlipPad(id, pad)) }
@@ -119,9 +127,15 @@ private struct MomentaryPad: View {
             .onDisappear { release() }
             .accessibilityElement()
             .accessibilityLabel("\(text) on deck \(id.label)")
+            .accessibilityHint("Hold to repeat. Release to resume playback in time.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityAction { dj.send(.setSlipPad(id, active ? nil : pad)) }
+    }
+
+    private var behavior: PadLabel.Behavior {
+        if case .slice = pad { return .slice }
+        return .hold
     }
 
     private func release() {
@@ -138,7 +152,7 @@ private struct ReversePad: View {
 
     var body: some View {
         let deck = dj.deck(id)
-        PadLabel(text: "REV", width: 38, color: id.color, isLit: deck.isReversing)
+        PadLabel(.reverse, text: "REV", width: 50, color: id.color, isLit: deck.isReversing)
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($held) { _, down, _ in down = true }
                 .onChanged { value in
@@ -161,10 +175,10 @@ private struct ReversePad: View {
                 }
             }
             .disabled(!deck.isPlaying)
-            .opacity(deck.isPlaying ? 1 : 0.4)
             .help("Click to toggle reverse or hold to reverse until release. Playback stays in time.")
             .accessibilityElement()
             .accessibilityLabel("Slip reverse on deck \(id.label)")
+            .accessibilityHint("Click to toggle or hold until release.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(deck.isReversing ? .isSelected : [])
             .accessibilityAction { dj.send(.setReverse(id, !deck.isReversing)) }

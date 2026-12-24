@@ -91,7 +91,7 @@ struct DeckView: View {
     }
 
     private func transport(_ deck: DeckState) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             TimelineView(.animation(minimumInterval: 1 / 20)) { _ in
                 let position = dj.displayPosition(id)
                 VStack(alignment: .leading, spacing: 2) {
@@ -105,12 +105,15 @@ struct DeckView: View {
             Spacer(minLength: 0)
             Button("Load…") { isChoosingFile = true }
             Button { dj.send(.setSync(id, dj.syncLeader == nil)) } label: {
-                Text(dj.syncLeader == id ? "Lead" : "Sync").font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(dj.syncLeader != nil ? .black : id.color)
-                    .frame(width: 72, height: 28)
-                    .background(dj.syncLeader != nil ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
-                    .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    Text(dj.syncLeader == id ? "Lead" : "Sync").font(.system(size: 13, weight: .semibold))
+                    SwitchMark(on: dj.syncLeader != nil)
+                }
+                .foregroundStyle(dj.syncLeader != nil ? .black : id.color)
+                .frame(width: 78, height: 28)
+                .background(dj.syncLeader != nil ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!dj.canSync(id) && dj.syncLeader == nil)
@@ -148,12 +151,15 @@ struct DeckView: View {
             Text(deck.tempo, format: .percent.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
                 .font(.system(size: 12, weight: .medium)).monospacedDigit()
             Button { dj.send(.setKeyLock(id, !deck.isKeyLocked)) } label: {
-                Text("Key").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(deck.isKeyLocked ? .black : id.color)
-                    .frame(width: 44, height: 24)
-                    .background(deck.isKeyLocked ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
-                    .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    Text("Key").font(.system(size: 12, weight: .semibold))
+                    SwitchMark(on: deck.isKeyLocked)
+                }
+                .foregroundStyle(deck.isKeyLocked ? .black : id.color)
+                .frame(width: 50, height: 24)
+                .background(deck.isKeyLocked ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Key lock")

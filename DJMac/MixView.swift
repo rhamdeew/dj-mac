@@ -44,12 +44,15 @@ struct MixView: View {
             }
             .font(.system(size: 13, weight: .bold))
             Button { dj.send(.setFaderStart(!dj.isFaderStartOn)) } label: {
-                Text("Fader Start").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(dj.isFaderStartOn ? .black : Theme.cap)
-                    .frame(width: 96, height: 24)
-                    .background(dj.isFaderStartOn ? Theme.cap : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.cap, lineWidth: 1.5))
-                    .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    Text("Fader Start").font(.system(size: 12, weight: .semibold))
+                    SwitchMark(on: dj.isFaderStartOn)
+                }
+                .foregroundStyle(dj.isFaderStartOn ? .black : Theme.cap)
+                .frame(width: 108, height: 24)
+                .background(dj.isFaderStartOn ? Theme.cap : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.cap, lineWidth: 1.5))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(dj.isFaderStartOn ? .isSelected : [])
@@ -74,12 +77,15 @@ struct MixView: View {
                 dj.send(.setFilter(id, $0))
             }
             Button { dj.send(.setHeadphoneCue(id, !deck.isCued)) } label: {
-                Image(systemName: "headphones").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(deck.isCued ? .black : id.color)
-                    .frame(width: 40, height: 22)
-                    .background(deck.isCued ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
-                    .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    Image(systemName: "headphones").font(.system(size: 12, weight: .semibold))
+                    SwitchMark(on: deck.isCued)
+                }
+                .foregroundStyle(deck.isCued ? .black : id.color)
+                .frame(width: 44, height: 22)
+                .background(deck.isCued ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(dj.outputs.headphones == nil)

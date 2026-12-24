@@ -29,6 +29,14 @@ xcodebuild -project DJMac.xcodeproj -scheme DJMac -configuration Release -derive
 open DerivedData/Build/Products/Release/DJMac.app
 ```
 
+## Reading the controls
+
+- A small switch means click once to turn the control on and again to turn it off.
+- Dashed pads work while held. Release Stutter, Roll or Slice to return to the moving track.
+- **TAP** triggers a single action. Hot cues show **SET** for an empty slot and **GO** for a saved point.
+- **REV** supports both a click to toggle and a hold to reverse until release. **Cue** can also be held to preview from the cue point.
+- Stem pads show the current level. Drag up or down to adjust it.
+
 ## Keyboard shortcuts
 
 | Action | Deck A | Deck B |
