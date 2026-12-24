@@ -213,6 +213,49 @@ struct ControllerTests {
         #expect(dj.track(on: .b)?.id == ids[1])
     }
 
+    @Test func everyListedInputHasAMapping() {
+        var check = InputCheck()
+        func send(_ status: UInt8, _ number: UInt8, _ value: UInt8) {
+            let message = MIDIMessage(status, number, value)
+            if mapping.handle(message) != nil { check.record(message) }
+        }
+        for channel: UInt8 in [0, 1, 15] {
+            for number: UInt8 in [0, 1, 2, 3, 6, 0x1B] {
+                send(0x90 | channel, number, 127)
+                send(0x80 | channel, number, 0)
+            }
+            for number: UInt8 in [0, 6, 8, 9, 10, 12, 0x16] {
+                send(0xB0 | channel, number, 1)
+                send(0xB0 | channel, number, 127)
+            }
+        }
+        for channel: UInt8 in [4, 5] {
+            for base: UInt8 in [0, 8, 16, 32, 48] {
+                for pad: UInt8 in 1...4 { send(0x90 | channel, base + pad, 127) }
+            }
+        }
+        #expect(check.count == InputCheck.total)
+        for group in InputCheck.groups {
+            for i in group.controls.indices { #expect(check.received(group, at: i)) }
+        }
+    }
+
+    @Test func inputCheckRequiresGesturesAndSeparatesDecks() {
+        var check = InputCheck()
+        for message in [MIDIMessage(0x80, 1, 0), MIDIMessage(0x90, 1, 100), MIDIMessage(0x81, 1, 0),
+                        MIDIMessage(0xB0, 6, 1), MIDIMessage(0xB1, 6, 127), MIDIMessage(0xBF, 8, 63),
+                        MIDIMessage(0xBF, 8, 64), MIDIMessage(0x94, 1, 0), MIDIMessage(0x90, 0x7F, 127)] {
+            check.record(message)
+        }
+        #expect(check.count == 0)
+        for message in [MIDIMessage(0x90, 1, 0), MIDIMessage(0xB0, 6, 127), MIDIMessage(0xBF, 8, 69),
+                        MIDIMessage(0x94, 1, 127), MIDIMessage(0x94, 1, 127), MIDIMessage(0x95, 1, 127)] {
+            check.record(message)
+        }
+        #expect(check.count == 5)
+        #expect(InputCheck.total == 63)
+    }
+
     /// The whole path through CoreMIDI, with a virtual controller standing in for the hardware.
     @Test func connectsToAVirtualController() async throws {
         final class Received: Sendable { let bytes = Mutex<[[UInt8]]>([]) }
@@ -235,6 +278,13 @@ struct ControllerTests {
         MIDIReceived(source, &list)
         await wait { dj.deck(.a).isPlaying }
         #expect(hub.log.first?.action == "Play a")
+        #expect(hub.check.count == 1)
+        hub.resetMonitor()
+        #expect(hub.log.isEmpty && hub.check.count == 0)
+        MIDIReceived(source, &list)
+        await wait { hub.check.count == 1 }
+        MIDIReceived(source, &list)
+        await wait { dj.deck(.a).isPlaying }
         // CoreMIDI may join messages into one packet.
         func sent(_ bytes: [UInt8]) -> Bool { received.bytes.withLock { $0.contains { $0.contains(bytes) } } }
         await wait { sent(DJ2GO2.reportPositions) }
@@ -242,6 +292,7 @@ struct ControllerTests {
 
         MIDIEndpointDispose(source)
         await wait { hub.connected == nil }
+        #expect(hub.check.count == 0 && hub.log.isEmpty)
     }
 
     /// Waits up to 10 seconds, since other tests share the main thread.

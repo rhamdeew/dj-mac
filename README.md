@@ -108,7 +108,9 @@ The mapping was built from published codes for the Touch model. Not every contro
 
 ### Hardware check
 
-Click the controller name in the toolbar to see the last 12 MIDI messages and their actions. The controls remain live. Use two test tracks with disposable cue points and start with output levels low.
+Click the controller name in the toolbar to see the last 12 MIDI messages and their actions. Choose **Input check** to track mapped controls on both decks. A checkmark means the app received the expected input. Turn jogs and Browse both ways, press and release Cue and Touch, and move each fader or knob. Touch applies to touch-sensitive jogs. Reset, closing the monitor or disconnecting clears the results. Verify LEDs and audio separately.
+
+The controls remain live. Use two test tracks with disposable cue points and start with output levels low.
 
 | Controls | What to check on the device and in DJ Mac |
 |---|---|

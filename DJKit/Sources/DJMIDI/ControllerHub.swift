@@ -18,8 +18,14 @@ public final class ControllerHub {
     public private(set) var connected: String?
     /// Latest messages first, while `isMonitoring`.
     public private(set) var log: [LogEntry] = []
+    public private(set) var check = InputCheck()
     public var isMonitoring = false {
-        didSet { if !isMonitoring { log = [] } }
+        didSet { if !isMonitoring { resetMonitor() } }
+    }
+
+    public func resetMonitor() {
+        check = InputCheck()
+        log = []
     }
 
     @ObservationIgnored private let mapping: DJ2GO2
@@ -91,6 +97,7 @@ public final class ControllerHub {
     private func connect() {
         let found = (0..<MIDIGetNumberOfSources()).map(MIDIGetSource).first { isController($0) }
         if found != source {
+            resetMonitor()
             if let source {
                 MIDIPortDisconnectSource(input, source)
                 mapping.reset()
@@ -123,6 +130,7 @@ public final class ControllerHub {
         for message in messages {
             let action = mapping.handle(message)
             guard isMonitoring else { continue }
+            if action != nil { check.record(message) }
             log.insert(LogEntry(id: nextLogID, message: message, action: action), at: 0)
             if log.count > Self.logLength { log.removeLast() }
             nextLogID += 1
