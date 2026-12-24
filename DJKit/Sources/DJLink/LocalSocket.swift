@@ -117,6 +117,8 @@ public struct AgentRequest: Codable, Sendable {
         public var beats: Int?
         public var start_at: Double?
         public var entry_at: Double?
+        public var leave_at: Double?
+        public var land_at: Double?
         public var play_seconds: Double?
         public var seconds: Double?
 

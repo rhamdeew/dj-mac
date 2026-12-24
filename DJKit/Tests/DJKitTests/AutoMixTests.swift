@@ -192,6 +192,54 @@ struct AutoMixTests {
         #expect(map([0.1, 0.5, 0.1, 0.5, 0.1, 0.5, 0.1]).phraseStart == 0)
     }
 
+    @Test func sectionsShowWhatChangesAndWhen() throws {
+        // At 120 BPM four bars last 8 s: melody, both, both, melody, other melody, both, silence.
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let rate = 44_100, count = 56 * rate
+        let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
+        buffer.frameLength = AVAudioFrameCount(count)
+        for i in 0..<(48 * rate) {
+            let part = i / (8 * rate), time = Float(i) / Float(rate)
+            let melody: Float = part < 3 ? 440 : part == 3 ? 440 : 622.25
+            let bass: Float = [1, 2, 5].contains(part) ? 0.4 : 0
+            buffer.floatChannelData![0][i] = 0.2 * sinf(2 * .pi * melody * time) + bass * sinf(2 * .pi * 60 * time)
+        }
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        let loaded = try LoadedTrack(url: url)
+        let grid = BeatGrid(bpm: 120, firstBeat: 0)
+        let sections = try loaded.sections(SongMap(waveform: loaded.detail, grid: grid), bpm: grid.bpm)
+        #expect(sections.map { ($0.start * 10).rounded() / 10 } == [0, 8, 24, 32, 40])
+        #expect(sections.map(\.kind) == [.intro, .main, .breakdown, .breakdown, .main])
+        #expect(sections.map(\.changes) == [[], [.bassIn], [.bassOut], [.newHarmony], [.bassIn]])
+        #expect(sections.map(\.bars) == [4, 8, 4, 4, 4])
+    }
+
+    @Test(arguments: [MixStyle.bassSwap, .tempoRide, .echo, .cut])
+    func leavesAndLandsWhereAsked(style: MixStyle) async throws {
+        let first = try await track(bpm: 120), second = try await track(bpm: 126, firstBeat: 0.3)
+        let land = 0.3 + 32 * 60 / 126.0
+        try mixer.add(MixStep(trackID: first, entryAt: 0))
+        try mixer.add(MixStep(trackID: second, style: style, beats: 8, leaveAt: 12, landAt: land))
+        #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: first, startAt: 1, leaveAt: 2)) }
+        #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: first, entryAt: 1, landAt: 2)) }
+        try await run(upTo: 5) { mixer.next != nil }
+        let next = try #require(mixer.next)
+        #expect(next.style == style && next.from == first && next.to == second)
+        #expect(abs(next.leave - 12) < 0.001 && abs(next.land - land) < 0.001)
+        #expect(abs(try #require(next.tempoChange) - 0.05) < 0.001)
+        // Where the new track really is when the old one gets there.
+        var landed: Double?
+        try await run(upTo: 20) {
+            // Echo and cut stop the old track up to a tick early.
+            if landed == nil, dj.position(.a) >= 11.9, dj.deck(.b).isPlaying { landed = dj.position(.b) - (dj.position(.a) - 12) }
+            return mixer.played.count == 2 && !mixer.isInTransition
+        }
+        #expect(abs(try #require(landed) - land) < 0.15)
+        #expect(mixer.latest == next)
+    }
+
     @Test func findsDropsAndLeavesAtTheBreakdown() {
         let song = map([0.1, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.1, 0.1, 0.4, 0.4, 0.4, 0.4, 0.1, 0])
         #expect(song.drops == [16, 96] && song.breakdowns == [80, 128])
@@ -500,7 +548,7 @@ struct AutoMixTests {
         let invalid = try await ask("search_library") { $0.min_energy = 11 }
         #expect(invalid.isError)
         let details = try await ask("get_track") { $0.track_id = id }
-        #expect(details.text.contains("sections_32_beats"))
+        #expect(details.text.contains(#""sections":[{"#) && details.text.contains(#""kind":"main""#))
         #expect(details.text.contains("phrase_start"))
         #expect(try await ask("queue_track") { $0.track_id = 12_345 }.isError)
         #expect(try await ask("queue_track") { $0.track_id = id }.text.contains(#""control":"agent""#))

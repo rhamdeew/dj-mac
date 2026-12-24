@@ -96,6 +96,8 @@ Touch any deck or mixer control to take over. Press **Let Agent Mix** to hand th
 | `tempo_ride` | The old track glides to the new tempo first, for tempos 8–25% apart |
 | `blend`, `loop_roll`, `echo`, `cut` | A slow fade, a shrinking loop, an echo out and an instant switch, when you ask for them |
 
+For each track, the agent can see its sections: where the intro, breakdowns and outro are, and where bass, mids, highs or harmony change. It can choose the exact moments to leave one track and land in the next. If you prepared stems, it also sees where the vocals are.
+
 The agent's tools are `get_state`, `search_library`, `get_track`, `queue_track`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.
 
 ## Library and set planning

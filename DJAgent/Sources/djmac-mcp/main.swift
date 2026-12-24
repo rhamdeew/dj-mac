@@ -16,7 +16,11 @@ let trackID = integer("Id from search_library")
 let tools = [
     Tool(
         name: "get_state",
-        description: "Decks, queue, time to the next transition, tracks already played, and who controls the mix (agent, user or idle).",
+        description: """
+        Decks, queue, tracks already played, and who controls the mix (agent, user or idle). next_transition and \
+        latest_transition show what the app really does: style, beats, tempo change, whether the keys match, and the \
+        times described in queue_track. next_transition appears once the track has loaded, a moment after queueing.
+        """,
         inputSchema: schema(), annotations: [.readOnly(true)]),
     Tool(
         name: "search_library",
@@ -34,7 +38,12 @@ let tools = [
         ]), annotations: [.readOnly(true)]),
     Tool(
         name: "get_track",
-        description: "Shape of a track: drops, breakdowns, and loudness and bass (0-10) for every 32 beats. Times are in seconds.",
+        description: """
+        Shape of a track. sections lists its parts in order: when each starts, its kind (intro, main, breakdown, outro), \
+        what changes there (bass, mids, highs, new harmony) and how strong bass, mids and highs are, 0-10 compared to the \
+        rest of the track. vocals (0-10) appears if stems were prepared. Also drops, breakdowns and hot cues. Times are \
+        in seconds and fit leave_at and land_at of queue_track. All of it is estimated from the audio.
+        """,
         inputSchema: schema(["track_id": trackID], required: ["track_id"]), annotations: [.readOnly(true)]),
     Tool(
         name: "queue_track",
@@ -58,8 +67,10 @@ let tools = [
             ],
             "play_seconds": number("About how long THIS track plays before the next takes over. Defaults to the app setting, initially 90"),
             "beats": integer("Transition length, 4 to 128. Default 32; 16 for loop_roll, 8 for echo"),
-            "start_at": number("Seconds into the PREVIOUS track where the transition starts. Overrides its play_seconds"),
-            "entry_at": number("Seconds into THIS track where it comes in. Default: so that its drop lands on the handover"),
+            "leave_at": number("Seconds into the PREVIOUS track where this one takes over, such as the start of its breakdown or outro. Overrides its play_seconds"),
+            "land_at": number("Seconds into THIS track that fall on that moment, such as a section where the bass comes in. The app starts the track early enough"),
+            "start_at": number("Instead of leave_at: seconds into the PREVIOUS track where the transition starts. Overrides its play_seconds"),
+            "entry_at": number("Instead of land_at: seconds into THIS track where it comes in. Default: so that its drop lands on the handover"),
         ], required: ["track_id"])),
     Tool(name: "mix_now", description: "Starts the next queued transition at the coming bar instead of waiting.", inputSchema: schema()),
     Tool(name: "clear_queue", description: "Forgets all queued tracks. The current one keeps playing.", inputSchema: schema()),

@@ -25,6 +25,12 @@ public struct VocalActivity: Sendable {
         }
     }
 
+    /// Share of the time with vocals, 0...1.
+    public func share(from start: Double, to end: Double) -> Double {
+        let part = active[min(max(Int(start * binsPerSecond), 0), active.count)...].prefix(max(Int((end - start) * binsPerSecond), 0))
+        return part.isEmpty ? 0 : Double(part.count(where: { $0 })) / Double(part.count)
+    }
+
     /// Look ahead for attacks and bridge short gaps between syllables.
     public func near(_ seconds: Double) -> Bool {
         let index = Int(seconds * binsPerSecond)

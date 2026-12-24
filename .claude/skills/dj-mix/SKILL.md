@@ -11,7 +11,7 @@ You choose the tracks and plan the transitions. The app performs them on the bea
 
 1. `get_state`. If `control` is `user`, stop and ask the user to press "Let Agent Mix". Never try to work around it.
 2. `search_library`, by query or BPM range. Ask about mood only if the request gives nothing to go on.
-3. Order the set (see below). Call `get_track` where you want to pick a certain part.
+3. Order the set (see below). Call `get_track` for each track, unless the set is long or the user is in a hurry.
 4. `queue_track` for each one, in order. The first starts immediately if nothing is playing.
 5. Tell the user the plan in a few lines: track, BPM, transition.
 6. For a fixed set, queue everything at once and stop there: the app plays it unattended. For an open-ended one, call
@@ -57,9 +57,24 @@ default. Choose a style yourself when the moment calls for it:
 | Only when the user asks for tricks | `loop_roll`, `echo`, `cut` |
 
 - For tracks played 45 seconds or less, use 16 beats.
-- Leave `start_at` and `entry_at` out unless you want a certain moment. By default the intro is skipped and the new
-  track's drop lands on the handover.
-- `get_track` lists `drops` and `breakdowns`. When available, `phrase_start` anchors the estimated eight-bar phrases and `sections_32_beats` in seconds. Use it for phrase timing. The app falls back to `first_beat` when bass changes are ambiguous. `start_at` is a time in the previous track, `entry_at` in the new one.
+
+## Choosing the moment
+
+By default the app leaves a track on a phrase near its play time and lands the new track's first drop on the handover.
+That is fine for most sets. To do better, use the `sections` from `get_track`:
+
+- **Leave** (`leave_at`) where the old track gives way: the start of a `breakdown` or `outro`, or a section with `bass out`.
+  Do not leave in the middle of a build-up: a section with little bass and rising mids or highs before `bass in`.
+- **Land** (`land_at`) where the new track takes off: a `main` section with `bass in`, or its strongest section.
+- Leave enough before `land_at` for the way in: half the transition, or three quarters for `tempo_ride`.
+  32 beats at 128 BPM last 15 seconds.
+- Where `vocals` is given, avoid overlapping two sections with high values. Leave after the singing or use 16 beats.
+- `new harmony` is a good place to change tracks, and a poor one to cross with a long blend.
+- `leave_at` replaces the previous track's `play_seconds`. Make sure it comes after the point where that track landed.
+- The estimates can be wrong. If a track has one long section, leave the times out and let the app choose.
+
+After queueing, check `next_transition` in `get_state`: the real style, the tempo change and whether the keys match.
+If it shows a problem, `clear_queue` and queue again. Say what `latest_transition` reports, not what you asked for.
 
 ## While it runs
 

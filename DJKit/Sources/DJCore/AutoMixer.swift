@@ -14,15 +14,20 @@ public struct MixStep: Identifiable, Sendable, Equatable, Codable {
     public let startAt: Double?
     /// Seconds into the new track. Nil lines its drop up with the handover.
     public let entryAt: Double?
+    /// Seconds into the playing track where the new one takes over. Another way to give `startAt`.
+    public let leaveAt: Double?
+    /// Seconds into the new track that fall on the moment it takes over. Another way to give `entryAt`.
+    public let landAt: Double?
     /// About how long this track plays before the next one takes over. Nil uses the app preference.
     public let playSeconds: Double?
 
     public init(
         trackID: Track.ID, style: MixStyle = .auto, beats: Int? = nil, startAt: Double? = nil, entryAt: Double? = nil,
-        playSeconds: Double? = nil
+        leaveAt: Double? = nil, landAt: Double? = nil, playSeconds: Double? = nil
     ) {
         (self.trackID, self.style, self.beats) = (trackID, style, beats)
         (self.startAt, self.entryAt, self.playSeconds) = (startAt, entryAt, playSeconds)
+        (self.leaveAt, self.landAt) = (leaveAt, landAt)
     }
 }
 
@@ -76,6 +81,21 @@ public final class AutoMixer {
         public let handover: Double
     }
 
+    /// A transition in numbers. Times are seconds into the track they belong to.
+    public struct Outline: Equatable, Sendable {
+        public let from: Track.ID?, to: Track.ID
+        public let style: MixStyle
+        public let beats: Double
+        /// In the old track: where it starts, and where the new one takes over.
+        public let start: Double, leave: Double
+        /// In the new track: what falls on that moment.
+        public let land: Double
+        /// How much faster the music gets, as a share. Half and double tempo count as equal.
+        public let tempoChange: Double?
+        /// Nil if a key is unknown.
+        public let keysMatch: Bool?
+    }
+
     /// Seconds a track plays unless the agent asks for something else.
     public static let usualPlayTime = 90.0
 
@@ -91,6 +111,13 @@ public final class AutoMixer {
     /// How the next transition will be done, once planned.
     public var nextStyle: MixStyle? { plan?.style ?? queue.first?.style }
     var nextBeats: Double? { plan?.beats }
+    /// The next transition, once its track is loaded.
+    public var next: Outline? {
+        guard let plan, let step = queue.first, let old = audibleDeck else { return nil }
+        return outline(step, plan, from: old)
+    }
+    /// The latest transition that started in this set.
+    public private(set) var latest: Outline?
     /// Counts finished transitions and lost steps, so agents can wait for news.
     public private(set) var changes = 0
     public private(set) var lastProblem: String?
@@ -204,10 +231,14 @@ public final class AutoMixer {
         guard let track = dj.library.track(step.trackID) else { throw Problem("No track with id \(step.trackID).") }
         if step.style != .cut, let beats = step.beats, !(4...128).contains(beats) { throw Problem("beats must be 4 to 128.") }
         if let seconds = step.playSeconds, !(15...3600).contains(seconds) { throw Problem("play_seconds must be 15 to 3600.") }
-        for seconds in [step.startAt, step.entryAt].compactMap(\.self) where !seconds.isFinite || seconds < 0 {
+        for seconds in [step.startAt, step.entryAt, step.leaveAt, step.landAt].compactMap(\.self) where !seconds.isFinite || seconds < 0 {
             throw Problem("Times must be seconds from the start of a track.")
         }
-        if let entry = step.entryAt, entry >= track.duration { throw Problem("entry_at is past the end of the track.") }
+        if step.startAt != nil, step.leaveAt != nil { throw Problem("Give start_at or leave_at, not both.") }
+        if step.entryAt != nil, step.landAt != nil { throw Problem("Give entry_at or land_at, not both.") }
+        if let entry = step.entryAt ?? step.landAt, entry >= track.duration {
+            throw Problem("\(step.landAt == nil ? "entry_at" : "land_at") is past the end of the track.")
+        }
         let before = queue.last.flatMap { dj.library.track($0.trackID) } ?? audibleDeck.flatMap(dj.track(on:))
         if step.style.matchesBeats, let before { try requireMatch(before, track, for: step.style) }
         var step = step
@@ -451,6 +482,7 @@ public final class AutoMixer {
         dj.perform(.seek(deck, entry))
         dj.perform(.play(deck))
         currentMix = nil
+        latest = nil
         remember(step, entry: entry)
         floor = (deck, entry, step.playSeconds ?? dj.defaultPlaySeconds, map.phraseStart)
         took(step)
@@ -475,6 +507,8 @@ public final class AutoMixer {
         let start: Double
         if let wanted = step.startAt {
             start = max(snap(wanted, on: old), earliest)
+        } else if let wanted = step.leaveAt {
+            start = max(snap(wanted, on: old) - before, earliest)
         } else {
             let current = floor?.deck == old ? floor : nil
             let exit = songMap(old).exit(
@@ -487,12 +521,28 @@ public final class AutoMixer {
         // Echo and cut start the new track at the handover, the others let it run up to it.
         let runUp = style.matchesBeats ? style.handover * beats / beatRate(new, from: old) : 0
         var entry = step.entryAt.map { style.matchesBeats ? snap($0, on: new) : $0 } ?? max(map.peak - runUp, map.firstBar)
-        if step.entryAt == nil, [.loopRoll, .tempoRide].contains(style), map.peak - runUp < map.firstBar {
+        if let wanted = step.landAt {
+            entry = style.matchesBeats ? snap(wanted, on: new) - runUp : wanted
+            // Too early in the track for the whole way in: take over some bars later.
+            let bar = Self.beatsPerBar * 60 / (dj.trackBPM(new) ?? 120)
+            if entry < 0 { entry += (-entry / bar - 0.001).rounded(.up) * bar }
+        } else if step.entryAt == nil, [.loopRoll, .tempoRide].contains(style), map.peak - runUp < map.firstBar {
             // The drop comes too early for a long way in: land on the next four-bar block instead.
             let block = 16 * 60 / (dj.trackBPM(new) ?? 120)
             entry = map.phraseStart + ((map.firstBar + runUp - map.phraseStart) / block - 0.001).rounded(.up) * block - runUp
         }
         return Plan(style: style, beats: beats, start: start, entry: entry, landing: entry + runUp, phraseStart: map.phraseStart)
+    }
+
+    private func outline(_ step: MixStep, _ plan: Plan, from old: DeckID) -> Outline {
+        let a = dj.track(on: old), b = dj.library.track(step.trackID)
+        var change: Double?, match: Bool?
+        if let first = a?.beatGrid, let second = b?.beatGrid { change = second.bpm * dj.beatRatio(second, first) / first.bpm - 1 }
+        if let one = a?.key, let two = b?.key { match = one.matches(two) }
+        return Outline(
+            from: a?.id, to: step.trackID, style: plan.style, beats: plan.beats, start: plan.start,
+            leave: plan.start + plan.style.handover * plan.beats * 60 / (dj.trackBPM(old) ?? 120), land: plan.landing,
+            tempoChange: change, keysMatch: match)
     }
 
     /// Keeps the beat going whenever the tempos allow it. Tricks that interrupt it are left to whoever plans the set.
@@ -545,6 +595,7 @@ public final class AutoMixer {
         remember(step, entry: plan.entry, plan: plan)
         floor = (new, plan.landing, step.playSeconds ?? dj.defaultPlaySeconds, plan.phraseStart)
         lastStyle = plan.style
+        latest = outline(step, plan, from: old)
         took(step)
         self.transition = transition
         advance(transition)

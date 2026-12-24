@@ -48,7 +48,8 @@ public final class AgentServer {
             }
             try mixer.add(MixStep(
                 trackID: try track(arguments).id, style: style, beats: arguments.beats,
-                startAt: arguments.start_at, entryAt: arguments.entry_at, playSeconds: arguments.play_seconds))
+                startAt: arguments.start_at, entryAt: arguments.entry_at,
+                leaveAt: arguments.leave_at, landAt: arguments.land_at, playSeconds: arguments.play_seconds))
             return state()
         case "mix_now":
             try mixer.mixNow()
@@ -103,8 +104,24 @@ public final class AgentServer {
         let queue: [Step]
         let in_transition: Bool
         let next_transition_in_seconds: Double?
+        /// What the app will do next and did last, with `auto` resolved. Next is missing until its track has loaded.
+        let next_transition: Transition?, latest_transition: Transition?
         let played_track_ids: [Int64]
         let last_problem: String?
+    }
+
+    private struct Transition: Encodable {
+        let from_track_id: Int64?, to_track_id: Int64
+        let style: String, beats: Int
+        let start_at: Double, leave_at: Double, land_at: Double
+        let tempo_change_percent: Double?, keys_match: Bool?
+
+        init(_ outline: AutoMixer.Outline) {
+            (from_track_id, to_track_id) = (outline.from, outline.to)
+            (style, beats) = (outline.style.rawValue, Int(outline.beats))
+            (start_at, leave_at, land_at) = (rounded(outline.start), rounded(outline.leave), rounded(outline.land))
+            (tempo_change_percent, keys_match) = (outline.tempoChange.map { rounded($0 * 100) }, outline.keysMatch)
+        }
     }
 
     private func state() -> State {
@@ -124,6 +141,7 @@ public final class AgentServer {
             next_transition_in_seconds: mixer.nextStart.flatMap { start in
                 playing.map { rounded(max(start - dj.position($0), 0) / (1 + dj.deck($0).tempo)) }
             },
+            next_transition: mixer.next.map(Transition.init), latest_transition: mixer.latest.map(Transition.init),
             played_track_ids: mixer.played,
             last_problem: mixer.lastProblem)
     }
@@ -160,34 +178,42 @@ public final class AgentServer {
     }
 
     private struct Details: Encodable {
-        /// Levels are 0...10.
-        struct Section: Encodable { let at: Double, level: Int, bass: Int }
+        /// Levels are 0...10, compared to the loudest parts of the track.
+        struct Section: Encodable {
+            let at: Double, until: Double, bars: Int, kind: String, changes: [String]
+            let bass: Int, mids: Int, highs: Int
+            /// Share of the section with vocals, 0...10. Missing unless stems were prepared for the track.
+            let vocals: Int?
+        }
         let track: TrackInfo
         let first_beat: Double?
         let phrase_start: Double?
         let hot_cues: [Double]
         /// Where the bass comes in hard, and where it falls away.
         let drops: [Double], breakdowns: [Double]
-        let sections_32_beats: [Section]
+        /// Missing if the BPM is unknown.
+        let sections: [Section]?
     }
 
     private func describe(_ track: Track) async throws -> Details {
-        let url = track.url
-        let detail = try await Task.detached { try LoadedTrack(url: url).detail }.value
-        let map = track.beatGrid.map { SongMap(waveform: detail, grid: $0) }
-        let length = 32 * 60 / (track.bpm ?? 120)
-        let sections = stride(from: map?.phraseStart ?? track.firstBeat ?? 0, to: track.duration, by: length).map { start in
-            func level(_ values: [Float]) -> Int {
-                let from = min(max(Int(start * WaveformDetail.pointsPerSecond), 0), values.count)
-                let part = values[from..<min(from + Int(length * WaveformDetail.pointsPerSecond), values.count)]
-                return part.isEmpty ? 0 : Int((part.reduce(0, +) / Float(part.count) * 10).rounded())
-            }
-            return Details.Section(at: rounded(start), level: level(detail.peaks), bass: level(detail.lows))
-        }
+        let url = track.url, grid = track.beatGrid, cache = dj.stemCache
+        let (map, sections) = try await Task.detached { () throws -> (SongMap?, [Details.Section]?) in
+            guard let grid else { return (nil, nil) }
+            let loaded = try LoadedTrack(url: url)
+            let map = SongMap(waveform: loaded.detail, grid: grid)
+            let vocals = try? loaded.cachedStems(in: cache).map(VocalActivity.init)
+            func level(_ value: Double) -> Int { Int((value * 10).rounded()) }
+            return (map, try loaded.sections(map, bpm: grid.bpm).map {
+                Details.Section(
+                    at: rounded($0.start), until: rounded($0.end), bars: $0.bars, kind: $0.kind.rawValue,
+                    changes: $0.changes.map(\.rawValue), bass: level($0.bass), mids: level($0.mids), highs: level($0.highs),
+                    vocals: (vocals?.share(from: $0.start, to: $0.end)).map(level))
+            })
+        }.value
         return Details(
             track: TrackInfo(track), first_beat: track.firstBeat.map(rounded), phrase_start: map.map { rounded($0.phraseStart) },
             hot_cues: track.hotCues.values.sorted().map(rounded),
-            drops: map?.drops.map(rounded) ?? [], breakdowns: map?.breakdowns.map(rounded) ?? [], sections_32_beats: sections)
+            drops: map?.drops.map(rounded) ?? [], breakdowns: map?.breakdowns.map(rounded) ?? [], sections: sections)
     }
 }
 
