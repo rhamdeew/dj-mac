@@ -15,7 +15,7 @@ struct DeckView: View {
     var body: some View {
         let deck = dj.deck(id)
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 header(deck)
                 WaveformView(
                     overview: deck.overview, duration: deck.duration, tint: id.color,

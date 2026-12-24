@@ -11,7 +11,7 @@ public enum EQBand: Int, CaseIterable, Codable, Sendable {
 }
 
 public enum Effect: String, CaseIterable, Codable, Sendable {
-    case echo, reverb, flanger
+    case echo, reverb, flanger, phaser, pingPong
 }
 
 /// Deck and filter -> EQ -> channel fader -> echo and flanger -> master -> limiter -> output.
@@ -262,6 +262,9 @@ public final class MixEngine {
     public func isPlaying(_ deck: DeckID) -> Bool { channels[deck]!.renderer.isPlaying }
     public func isReversing(_ deck: DeckID) -> Bool { channels[deck]!.renderer.isReversing }
     public func setReverse(_ on: Bool, on deck: DeckID) { channels[deck]!.renderer.setReverse(on) }
+    public func setSlipPad(_ deck: DeckID, start: Double, duration: Double, gated: Bool) {
+        channels[deck]!.renderer.setSlipPad(start: start, duration: duration, gated: gated)
+    }
     public func slipReverse(_ deck: DeckID, seconds: Double) { channels[deck]!.renderer.slipReverse(seconds: seconds) }
 
     public func position(_ deck: DeckID) -> Double { channels[deck]!.renderer.position }
@@ -323,10 +326,20 @@ public final class MixEngine {
         case .echo: channel.effects.echo.value = amount
         case .flanger: channel.effects.flanger.value = amount
         case .reverb: channel.reverbSend.outputVolume = amount
+        case .phaser: channel.effects.phaser.value = amount
+        case .pingPong: channel.effects.pingPong.value = amount
         }
     }
 
-    /// Seconds per beat as heard. Times the echo and flanger.
+    public func brakeEcho(_ deck: DeckID) {
+        channels[deck]!.effects.triggerBrake.store(true, ordering: .releasing)
+    }
+
+    public func isBraking(_ deck: DeckID) -> Bool {
+        channels[deck]!.effects.braking.load(ordering: .acquiring)
+    }
+
+    /// Seconds per beat as heard.
     public func setBeatLength(_ seconds: Double, on deck: DeckID) {
         channels[deck]!.effects.beat.value = Float(seconds)
     }

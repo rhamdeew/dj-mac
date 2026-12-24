@@ -36,6 +36,7 @@ final class DeckRenderer: @unchecked Sendable {
     private let publishCount = Atomic<UInt64>(0)
     private let scratching = Atomic<Bool>(false)
     private let keyLock = Atomic<Bool>(false)
+    private let slipPad = SlipPadControl()
     // Positive values are timed frame counts. Negative values control the manual REV pad.
     private static let startReverse = -1
     private static let stopReverse = -2
@@ -60,6 +61,7 @@ final class DeckRenderer: @unchecked Sendable {
     private var reversePosition = 0.0
     private var reverseLeft = 0
     private var reverseLength = 0
+    private var slip = SlipVoice()
     private var renderGain: Float = 0
     /// Actual speed: 1 is normal, negative is backwards.
     private var renderVelocity = 0.0
@@ -83,6 +85,11 @@ final class DeckRenderer: @unchecked Sendable {
     }
 
     // MARK: Control thread
+
+    func setSlipPad(start: Double, duration: Double, gated: Bool) {
+        guard let loaded, start >= 0, duration >= 0, start + duration <= loaded.duration else { return }
+        slipPad.set(start: start, duration: duration, gated: gated)
+    }
 
     var isReversing: Bool { reversing.load(ordering: .relaxed) }
 
@@ -175,6 +182,7 @@ final class DeckRenderer: @unchecked Sendable {
 
     func setTrack(_ track: LoadedTrack) {
         isPlaying = false
+        slipPad.set(start: 0, duration: 0, gated: false)
         reverseRequest.store(0, ordering: .releasing)
         isScratching = false
         setLoop(nil)
@@ -214,6 +222,7 @@ final class DeckRenderer: @unchecked Sendable {
         var position = renderPosition
         var gain = renderGain
         if track.id != renderTrackID {
+            slip = SlipVoice()
             reverseLeft = 0
             renderTrackID = track.id
             position = 0
@@ -260,6 +269,8 @@ final class DeckRenderer: @unchecked Sendable {
         let locked = keyLock.load(ordering: .relaxed) && !isScratching
         var readPosition = renderReadPosition
         let fadeLength = Int(Self.spliceSeconds * outputRate)
+        slipPad.update(&slip, sampleRate: track.sampleRate)
+        if !isPlaying || isScratching || seekPending { slip.held = false }
         // A second read head runs backwards while transport, sync and key lock continue forward.
         let requested = reverseRequest.exchange(0, ordering: .acquiringAndReleasing)
         let reverseStep = framesPerStep * (locked ? 1 : rate)
@@ -372,6 +383,9 @@ final class DeckRenderer: @unchecked Sendable {
                     reversePosition -= reverseStep
                     reverseLeft -= 1
                 }
+                if slip.held || slip.wet > 0 {
+                    slip.process(track, step: framesPerStep * rate, ramp: ramp, l: &l, r: &r)
+                }
                 left[i] = l * level
                 right[i] = r * level
             } else {
@@ -455,7 +469,7 @@ final class DeckRenderer: @unchecked Sendable {
 
     /// Four-point cubic (Hermite) interpolation. Exact at whole-frame positions.
     @inline(__always)
-    private static func sample(_ data: UnsafeMutablePointer<Float>, _ frames: Int, _ position: Double) -> Float {
+    static func sample(_ data: UnsafeMutablePointer<Float>, _ frames: Int, _ position: Double) -> Float {
         let index = Int(position)
         let t = Float(position - Double(index))
         func at(_ i: Int) -> Float { i >= 0 && i < frames ? data[i] : 0 }

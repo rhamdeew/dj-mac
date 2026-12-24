@@ -13,6 +13,8 @@ public struct DeckState: Sendable, Equatable {
     public var isLoading = false
     public var isPlaying = false
     public var isReversing = false
+    public var isBraking = false
+    public var slipPad: SlipPad?
     public var tempo = 0.0
     /// Reach of the tempo fader in each direction. Sync widens it when it needs to.
     public var tempoRange = DJController.tempoRanges[0]
@@ -180,8 +182,13 @@ public final class DJController {
         case let .slipReverse(deck, beats):
             engine.slipReverse(deck, seconds: beats * 60 / (currentBPM(deck) ?? 120))
         case let .setReverse(deck, on):
+            if on { setSlipPad(nil, on: deck) }
             engine.setReverse(on, on: deck)
             decks[deck]!.isReversing = on && engine.isPlaying(deck)
+        case let .brakeEcho(deck):
+            if engine.isPlaying(deck) { engine.brakeEcho(deck) }
+        case let .setSlipPad(deck, pad):
+            setSlipPad(pad, on: deck)
         case let .pause(deck):
             setPlaying(false, deck)
         case let .togglePlay(deck):
@@ -222,6 +229,7 @@ public final class DJController {
             syncResumes = .now + .milliseconds(500)
         case let .scratchBegin(deck):
             guard decks[deck]!.isLoaded else { return }
+            setSlipPad(nil, on: deck)
             scratching.insert(deck)
             engine.setScratching(true, on: deck)
         case let .scratchMove(deck, seconds):
@@ -320,6 +328,9 @@ public final class DJController {
         for deck in DeckID.allCases {
             engine.setBeatLength(60 / (currentBPM(deck) ?? 120), on: deck)
             let playing = engine.isPlaying(deck)
+            if !playing { setSlipPad(nil, on: deck) }
+            let braking = engine.isBraking(deck)
+            if decks[deck]!.isBraking != braking { decks[deck]!.isBraking = braking }
             let reversing = engine.isReversing(deck)
             if decks[deck]!.isReversing != reversing { decks[deck]!.isReversing = reversing }
             if decks[deck]!.isPlaying != playing { decks[deck]!.isPlaying = playing }
@@ -368,7 +379,39 @@ public final class DJController {
 
     // MARK: Cues and loops
 
+    private func setSlipPad(_ pad: SlipPad?, on deck: DeckID) {
+        guard let pad else {
+            guard decks[deck]!.slipPad != nil else { return }
+            decks[deck]!.slipPad = nil
+            engine.setSlipPad(deck, start: 0, duration: 0, gated: false)
+            return
+        }
+        guard engine.isPlaying(deck), !scratching.contains(deck) else { return }
+        let period = 60 / (trackBPM(deck) ?? 120)
+        let now = position(deck)
+        let start: Double, length: Double
+        switch pad {
+        case let .roll(beats):
+            guard [0.125, 0.25, 0.5, 1].contains(beats) else { return }
+            start = now
+            length = beats * period
+        case .stutter:
+            start = now
+            length = period / 8
+        case let .slice(index):
+            guard (0..<8).contains(index), let grid = beatGrid(deck) else { return }
+            let group = floor((now - grid.firstBeat) / (8 * period))
+            start = grid.firstBeat + (group * 8 + Double(index)) * period
+            length = period
+        }
+        guard start >= 0, start + length <= decks[deck]!.duration else { return }
+        engine.setReverse(false, on: deck)
+        engine.setSlipPad(deck, start: start, duration: length, gated: pad == .stutter)
+        decks[deck]!.slipPad = pad
+    }
+
     private func jump(_ deck: DeckID, to seconds: Double) {
+        setSlipPad(nil, on: deck)
         let target = seconds.clamped(to: 0...decks[deck]!.duration)
         if let loop = decks[deck]!.loop, !loop.contains(target) { setLoop(nil, on: deck) }
         engine.seek(deck, to: target)
@@ -403,6 +446,7 @@ public final class DJController {
 
     private func hotCue(_ slot: Int, on deck: DeckID) {
         guard let track = track(on: deck) else { return }
+        setSlipPad(nil, on: deck)
         let position = engine.position(deck)
         guard let cue = track.hotCues[slot] else {
             // Nobody hits the beat exactly while the track runs, so snap to it.
@@ -632,6 +676,7 @@ public final class DJController {
     }
 
     private func setPlaying(_ playing: Bool, _ deck: DeckID) {
+        if !playing { setSlipPad(nil, on: deck) }
         let state = decks[deck]!
         guard state.isLoaded else { return }
         previewing.remove(deck)
@@ -661,6 +706,7 @@ public final class DJController {
                 taps[deck] = nil
                 previewing.remove(deck)
                 decks[deck]!.cuePoint = 0
+                decks[deck]!.slipPad = nil
                 loopStarts[deck] = nil
                 decks[deck]!.loop = nil
                 scratching.remove(deck)

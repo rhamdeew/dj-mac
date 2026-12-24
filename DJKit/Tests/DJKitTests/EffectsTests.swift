@@ -16,7 +16,7 @@ struct EffectsTests {
         dj.send(.setCrossfader(-1))
     }
 
-    private func play(_ sample: (Double) -> Float) async throws {
+    private func play(grid: Bool = false, _ sample: (Double) -> Float) async throws {
         let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
         defer { try? FileManager.default.removeItem(at: url) }
         let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
@@ -24,6 +24,13 @@ struct EffectsTests {
         buffer.frameLength = 176_400
         for i in 0..<176_400 { buffer.floatChannelData![0][i] = sample(Double(i) / 44_100) }
         try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        if grid {
+            await dj.library.importFiles([url])
+            await dj.library.waitForAnalysis()
+            let id = try #require(dj.library.track(at: url)?.id)
+            dj.library.setBPM(120, for: id)
+            dj.library.setFirstBeat(0, for: id)
+        }
         dj.send(.load(.a, url))
         await dj.waitForLoad(.a)
         dj.send(.play(.a))
@@ -128,6 +135,80 @@ struct EffectsTests {
         dj.send(.pause(.a))
         _ = try render(0.1)
         #expect(!engine.isReversing(.a))
+    }
+
+    @Test func slipRollRepeatsAndRejoinsTheMovingTrack() async throws {
+        try await play { time in
+            let pulse = (0.50..<0.55).contains(time) || (1.3..<1.35).contains(time)
+            return pulse ? Float(0.25 * sin(2 * .pi * 400 * time)) : 0
+        }
+        _ = try render(0.5)
+        dj.send(.setSlipPad(.a, .roll(beats: 0.5)))
+        let out = try render(0.75)
+        #expect(level(out, 0.26, 0.29) > 0.1 && level(out, 0.51, 0.54) > 0.1)
+        #expect(level(out, 0.32, 0.48) < 0.001)
+        dj.send(.setSlipPad(.a, nil))
+        #expect(level(try render(0.2), 0.06, 0.09) > 0.1)
+        #expect(abs(dj.position(.a) - 1.45) < 0.001 && dj.deck(.a).loop == nil)
+    }
+
+    @Test func stutterGatesEachEighthAndStopsOnPause() async throws {
+        try await play(sine(400))
+        _ = try render(0.25)
+        dj.send(.setSlipPad(.a, .stutter))
+        let out = try render(0.2)
+        #expect(level(out, 0.075, 0.095) > 0.1)
+        #expect(level(out, 0.112, 0.122) < 0.001)
+        dj.send(.pause(.a))
+        #expect(dj.deck(.a).slipPad == nil)
+    }
+
+    @Test func sliceUsesTheSelectedBeatAndResumesOnRelease() async throws {
+        try await play(grid: true) { time in
+            (1.5..<1.65).contains(time) ? Float(0.25 * sin(2 * .pi * 400 * time)) : 0
+        }
+        _ = try render(0.3)
+        dj.send(.setSlipPad(.a, .slice(3)))
+        let out = try render(0.7)
+        #expect(level(out, 0.03, 0.12) > 0.1 && level(out, 0.53, 0.62) > 0.1)
+        dj.send(.setSlipPad(.a, nil))
+        #expect(level(try render(0.25), 0.05, 0.2) < 0.001)
+    }
+
+    @Test func phaserSweepsNotches() async throws {
+        try await play(sine(1000))
+        dj.send(.setEffectAmount(.a, 1))
+        dj.send(.setEffect(.a, .phaser, true))
+        let out = try render(2.5)
+        let levels = stride(from: 0.05, to: 2.4, by: 0.05).map { level(out, $0, $0 + 0.05) }
+        #expect(levels.max()! > 0.15 && levels.min()! < 0.04)
+    }
+
+    @Test func pingPongAlternatesChannels() {
+        let kernel = EffectsKernel(sampleRate: 44_100)
+        kernel.pingPong.value = 1
+        var left = [Float](repeating: 0, count: 44_100)
+        left[2000] = 1
+        var right = left
+        kernel.process(&left, &right, count: 44_100)
+        let first = 2000 + 11_025, second = first + 11_025
+        #expect(left[first] > 0.6 && right[first] == 0)
+        #expect(right[second] > 0.3 && left[second] == 0)
+    }
+
+    @Test func brakeSlowsForOneBeatAndLeavesAnEcho() async throws {
+        try await play { time in time < 0.5 ? Float(0.25 * sin(2 * .pi * 400 * time)) : 0 }
+        _ = try render(0.2)
+        dj.send(.brakeEcho(.a))
+        let out = try render(0.25)
+        dj.refresh()
+        #expect(dj.deck(.a).isBraking)
+        let crossings = zip(out, out.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+        #expect((72...78).contains(crossings))
+        let tail = try render(0.7)
+        dj.refresh()
+        #expect(!dj.deck(.a).isBraking && level(tail, 0.3, 0.38) > 0.01)
+        #expect(abs(dj.position(.a) - 1.15) < 0.001)
     }
 
     @Test func switchingEffectsDoesNotClick() async throws {

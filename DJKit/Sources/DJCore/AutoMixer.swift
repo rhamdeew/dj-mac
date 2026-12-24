@@ -102,12 +102,14 @@ public final class AutoMixer {
     @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double)?
     @ObservationIgnored private var lastStyle: MixStyle?
     private enum Accent: CaseIterable {
-        case flanger, filter, reverse, echo
+        case flanger, filter, reverse, echo, phaser, pingPong
 
         var beats: Double { self == .reverse ? 1 : self == .echo ? 2 : 8 }
         var effect: Effect? {
             switch self {
             case .flanger: .flanger
+            case .phaser: .phaser
+            case .pingPong: .pingPong
             case .filter, .reverse: nil
             case .echo: .echo
             }
@@ -115,6 +117,8 @@ public final class AutoMixer {
 
         func depth(left: Double) -> Double {
             switch self {
+            case .phaser: 0.68 * min(1, (8 - left) / 2, left / 2)
+            case .pingPong: 0.32 * min(1, (8 - left) / 2, left / 2)
             case .flanger: 0.38 * min(1, (8 - left) / 2, left / 2)
             case .filter: 0.32 * min((8 - left) / 6, left / 2)
             case .reverse: 0

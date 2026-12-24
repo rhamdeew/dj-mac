@@ -242,7 +242,7 @@ struct AutoMixTests {
     }
 
     @Test func accentsFollowPhrasesEvenOnTheLastTrack() async throws {
-        let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 118)
+        let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 182)
         dj.perform(.setEffectAmount(.a, 0.65))
         try mixer.add(MixStep(trackID: id, entryAt: 0.3))
         try await run(upTo: 1) { mixer.queue.isEmpty }
@@ -272,6 +272,13 @@ struct AutoMixTests {
         #expect(dj.deck(.a).effects == [.echo])
         try await at(112.3)
         #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.65)
+        for (start, effect) in [(140.3, Effect.phaser), (172.3, .pingPong)] {
+            try await at(start)
+            try await at(start + 2)
+            #expect(dj.deck(.a).effects == [effect])
+            try await at(start + 4)
+            #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.65)
+        }
     }
 
     @Test func takeoverFreezesAnAccent() async throws {

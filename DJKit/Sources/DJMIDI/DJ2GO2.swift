@@ -21,6 +21,7 @@ public final class DJ2GO2 {
     /// Asks the controller to report where its knobs and faders stand.
     static let reportPositions: [UInt8] = [0xF0, 0x00, 0x01, 0x3F, 0x3C, 0x48, 0xF7]
 
+    private static let padEffects: [Effect] = [.echo, .reverb, .flanger]
     private static let ticksPerTurn = 236.0
     private static let secondsPerTurn = 1.8 // 33⅓ RPM
     private static let nudgePerTick = 0.0015
@@ -116,11 +117,11 @@ public final class DJ2GO2 {
             }
             return ["Loop in", "Loop out", "Loop on/off", "Halve loop"][pad] + " \(deck.rawValue)"
         case 0x30: // sampler mode: there is no sampler, so these pads switch effects
-            guard pad < Effect.allCases.count else {
+            guard pad < Self.padEffects.count else {
                 dj.send(.setKeyLock(deck, !state.isKeyLocked))
                 return "Key lock \(deck.rawValue)"
             }
-            let effect = Effect.allCases[pad]
+            let effect = Self.padEffects[pad]
             dj.send(.setEffect(deck, effect, !state.effects.contains(effect)))
             return "\(effect.rawValue.capitalized) \(deck.rawValue)"
         default:
@@ -254,8 +255,8 @@ public final class DJ2GO2 {
             for pad in 0..<4 {
                 light(pads, 0x01 + UInt8(pad), cues[pad] != nil)
                 light(pads, 0x11 + UInt8(pad), state.loop != nil && state.loopBeats == [1.0, 2, 4, 8][pad])
-                light(pads, 0x31 + UInt8(pad), pad < Effect.allCases.count
-                    ? state.effects.contains(Effect.allCases[pad]) : state.isKeyLocked)
+                light(pads, 0x31 + UInt8(pad), pad < Self.padEffects.count
+                    ? state.effects.contains(Self.padEffects[pad]) : state.isKeyLocked)
             }
             light(pads, 0x23, state.loop != nil)
         }

@@ -2,29 +2,70 @@ import DJAudio
 import DJCore
 import SwiftUI
 
-/// Effect switches and one strength slider for all of them.
+/// Latched effects share a strength slider. The second row also hosts live performance pads.
 struct EffectsRow: View {
     let dj: DJController
     let id: DeckID
+
+    private enum Mode: String, CaseIterable { case fx = "FX", roll = "Roll", slice = "Slice" }
+    @State private var mode = Mode.fx
 
     private static let help: [Effect: String] = [
         .echo: "Repeats the sound every half beat. Rings out when you switch it off or fade the deck away.",
         .reverb: "Adds the sound of a large hall.",
         .flanger: "Sweeping, jet-like sound over 8 beats.",
+        .phaser: "Moves two notches through the sound over eight beats.",
+        .pingPong: "Ping-pong delay. Repeats bounce left and right every half beat.",
     ]
 
     var body: some View {
         let deck = dj.deck(id)
-        HStack(spacing: 5) {
-            ForEach(Effect.allCases, id: \.self) { effect in
-                let isOn = deck.effects.contains(effect)
-                Button { dj.send(.setEffect(id, effect, !isOn)) } label: {
-                    PadLabel(text: effect.rawValue.capitalized, width: 54, color: id.color, isLit: isOn)
+        VStack(spacing: 7) {
+            switches(deck)
+            HStack(spacing: 4) {
+                Picker("Pads", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .buttonStyle(.plain)
-                .help(Self.help[effect] ?? "")
-                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 60)
+                .help("Choose effects, slip rolls or eight beat slices")
+                GeometryReader { geo in
+                    let count: CGFloat = mode == .slice ? 8 : 4
+                    let width = max(1, (geo.size.width + 3) / count - 3)
+                    HStack(spacing: 3) {
+                        switch mode {
+                        case .fx:
+                            toggle(.phaser, "Phaser", width)
+                            toggle(.pingPong, "Ping", width)
+                            Button { dj.send(.brakeEcho(id)) } label: {
+                                PadLabel(text: "Brake", width: width, color: id.color, isLit: deck.isBraking)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!deck.isPlaying)
+                            .help("Brake Echo slows the sound for one beat, then returns in time with an echo.")
+                            pad(.stutter, "Stutter", width, "Hold to gate and repeat an eighth of a beat.")
+                        case .roll:
+                            ForEach([1, 2, 4, 8], id: \.self) { divisor in
+                                pad(.roll(beats: 1 / Double(divisor)), divisor == 1 ? "1" : "1/\(divisor)", width,
+                                    "Hold to repeat the fragment. Release to resume in time.")
+                            }
+                        case .slice:
+                            ForEach(0..<8, id: \.self) { index in
+                                pad(.slice(index), String(index + 1), width, "Hold to repeat beat \(index + 1) of this eight-beat group.")
+                            }
+                            .disabled(dj.beatGrid(id) == nil)
+                        }
+                    }
+                }
+                .frame(height: 28)
             }
+        }
+    }
+
+    private func switches(_ deck: DeckState) -> some View {
+        HStack(spacing: 5) {
+            toggle(.echo, "Echo", 46)
+            toggle(.reverb, "Reverb", 53)
+            toggle(.flanger, "Flanger", 54)
             ReversePad(dj: dj, id: id)
             Fader(
                 name: "Effect amount \(id.label)", value: deck.effectAmount, range: 0...1, reset: 0.5,
@@ -33,6 +74,52 @@ struct EffectsRow: View {
         }
         .frame(height: 28)
     }
+
+    private func toggle(_ effect: Effect, _ title: String, _ width: CGFloat) -> some View {
+        let on = dj.deck(id).effects.contains(effect)
+        return Button { dj.send(.setEffect(id, effect, !on)) } label: {
+            PadLabel(text: title, width: width, color: id.color, isLit: on)
+        }
+        .buttonStyle(.plain)
+        .help(Self.help[effect] ?? "")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func pad(_ pad: SlipPad, _ text: String, _ width: CGFloat, _ help: String) -> some View {
+        MomentaryPad(dj: dj, id: id, pad: pad, text: text, width: width)
+            .help(help)
+            .disabled(!dj.deck(id).isPlaying)
+    }
+}
+
+private struct MomentaryPad: View {
+    let dj: DJController
+    let id: DeckID
+    let pad: SlipPad
+    let text: String
+    let width: CGFloat
+    @GestureState private var held = false
+
+    var body: some View {
+        let active = dj.deck(id).slipPad == pad
+        PadLabel(text: text, width: width, color: id.color, isLit: active)
+            .gesture(DragGesture(minimumDistance: 0).updating($held) { _, down, _ in down = true })
+            .onChange(of: held) { _, down in
+                if down { dj.send(.setSlipPad(id, pad)) }
+                else { release() }
+            }
+            .onDisappear { release() }
+            .accessibilityElement()
+            .accessibilityLabel("\(text) on deck \(id.label)")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityAction { dj.send(.setSlipPad(id, active ? nil : pad)) }
+    }
+
+    private func release() {
+        if dj.deck(id).slipPad == pad { dj.send(.setSlipPad(id, nil)) }
+    }
+
 }
 
 private struct ReversePad: View {

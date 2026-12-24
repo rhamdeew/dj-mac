@@ -41,5 +41,9 @@ Later: streaming services, Serato/djay import, more than two decks.
    - Click REC and choose a WAV file. Click the stop icon beside the timer to finish.
    - Stereo 24-bit, 44.1 kHz, after the limiter and before speaker volume. Headphone cues stay out.
    - Start a new take before the WAV limit of about 4 hours 30 minutes.
-4. [ ] Add performance effects including slip roll, brake echo, stutter, phaser, ping-pong delay and slicer.
+4. [x] Add performance effects on both decks. Choose a mode in the second pad row.
+   - FX — toggle Phaser or Ping (ping-pong delay), tap Brake for a one-beat brake echo, or hold Stutter.
+   - Roll — hold to repeat 1, 1/2, 1/4 or 1/8 beat. Release to return to the moving track.
+   - Slice — hold a numbered pad to repeat that beat from the current eight-beat group. Requires a beat grid.
+   - Automix also uses Phaser and Ping as short accents. The other four effects are manual.
 5. [ ] Separate stems for independent vocal, drum and bass mixing.
