@@ -70,7 +70,7 @@ struct Fader: View {
     }
 }
 
-/// Rotary knob from -1 to 1. Drag up or down; double-click resets it.
+/// Rotary knob from -1 to 1. Drag up or down; a click on the knob or its name resets it.
 struct Knob: View {
     let name: String
     let value: Double
@@ -95,19 +95,24 @@ struct Knob: View {
             }
             .frame(width: 36, height: 36)
             .modifier(Automated(value: value, tint: tint))
-            .contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 1)
-                .onChanged { drag in
-                    let start = dragStart ?? value
-                    dragStart = start
-                    onChange(min(max(start - drag.translation.height / 80, -1), 1))
-                }
-                .onEnded { _ in dragStart = nil })
-            .simultaneousGesture(TapGesture(count: 2).onEnded { onChange(0) })
             Text(name).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
         }
+        .contentShape(Rectangle())
+        // One gesture tells clicks from drags, so releasing a small drag never resets the knob.
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { drag in
+                guard dragStart != nil || hypot(drag.translation.width, drag.translation.height) >= 2 else { return }
+                let start = dragStart ?? value
+                dragStart = start
+                onChange(min(max(start - drag.translation.height / 80, -1), 1))
+            }
+            .onEnded { _ in
+                if dragStart == nil { onChange(0) }
+                dragStart = nil
+            })
         .adjustable(name, value: value, range: -1...1, onChange: onChange)
-        .help("\(help) Drag up or down, double-click to reset.")
+        .accessibilityAction { onChange(0) }
+        .help("\(help) Drag up or down, click to reset.")
     }
 }
 
