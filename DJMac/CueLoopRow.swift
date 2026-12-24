@@ -45,7 +45,7 @@ struct CueLoopRow: View {
         let isSet = dj.track(on: id)?.hotCues[slot] != nil
         let key: KeyEquivalent = id == .a ? ["1", "2", "3", "4"][slot] : ["7", "8", "9", "0"][slot]
         return Button { dj.send(.hotCue(id, slot)) } label: {
-            PadLabel(text: "\(slot + 1)", width: 28, color: cueColors[slot], isLit: isSet)
+            PadLabel(text: "\(slot + 1)", width: 28, color: cueColors[slot], isLit: isSet, glows: false)
         }
         .buttonStyle(.plain)
         .keyboardShortcut(shortcutsEnabled ? KeyboardShortcut(key, modifiers: []) : nil)
@@ -85,6 +85,9 @@ struct PadLabel: View {
     let width: CGFloat
     let color: Color
     let isLit: Bool
+    /// Light up while an agent has it switched on.
+    var glows = true
+    @Environment(\.isAutomated) private var isAutomated
 
     var body: some View {
         Text(text).font(.system(size: 12, weight: .semibold))
@@ -92,6 +95,8 @@ struct PadLabel: View {
             .frame(width: width, height: 28)
             .background(isLit ? color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color, lineWidth: 1.5))
+            .shadow(color: isAutomated && isLit && glows ? color.opacity(0.8) : .clear, radius: 6)
+            .animation(isAutomated ? .smooth(duration: 0.25) : nil, value: isLit)
             .contentShape(Rectangle())
     }
 }

@@ -51,11 +51,11 @@ struct AutoMixTests {
         return time
     }
 
-    @Test func playsFiveTracksUnattended() async throws {
+    @Test func playsASetUnattended() async throws {
         var ids: [Track.ID] = []
-        for bpm in [120.0, 124, 122, 90, 60] { ids.append(try await track(bpm: bpm, firstBeat: 0.1)) }
-        for (id, style) in zip(ids, [MixStyle.blend, .bassSwap, .filter, .echo, .cut]) {
-            try mixer.add(MixStep(trackID: id, style: style, beats: 8))
+        for bpm in [120.0, 124, 122, 121, 90, 60] { ids.append(try await track(bpm: bpm, firstBeat: 0.1)) }
+        for (id, style) in zip(ids, [MixStyle.blend, .bassSwap, .filter, .loopRoll, .echo, .cut]) {
+            try mixer.add(MixStep(trackID: id, style: style, beats: 8, playSeconds: 15))
         }
         var silence = 0.0, worst = 0.0
         let time = try await run(upTo: 130) {
@@ -67,9 +67,10 @@ struct AutoMixTests {
         #expect(mixer.played == ids)
         #expect(worst < 0.2)
         #expect(mixer.lastProblem == nil)
-        #expect(time > 80 && time < 120)
+        #expect(time > 60 && time < 130)
         for deck in DeckID.allCases {
             #expect(dj.deck(deck).eq.values.allSatisfy { $0 == 0 } && dj.deck(deck).effects.isEmpty && dj.deck(deck).filter == 0)
+            #expect(dj.deck(deck).loop == nil && dj.deck(deck).loopBeats == 4)
         }
     }
 
@@ -90,6 +91,85 @@ struct AutoMixTests {
         #expect(!dj.deck(.a).isPlaying && dj.deck(.b).isPlaying && dj.crossfader == 1)
         try await run(upTo: 3)
         #expect(abs(dj.currentBPM(.b)! - 126) < 0.001)
+    }
+
+    /// Four-bar blocks of a 120 BPM track, given by their bass level.
+    private func map(_ lows: [Float]) -> SongMap {
+        var waveform = WaveformDetail()
+        for low in lows {
+            waveform.lows += Array(repeating: low, count: 1600)
+            waveform.peaks += Array(repeating: low == 0 ? 0 : low + 0.2, count: 1600)
+        }
+        return SongMap(waveform: waveform, grid: BeatGrid(bpm: 120, firstBeat: 0))
+    }
+
+    @Test func findsDropsAndLeavesAtTheBreakdown() {
+        let song = map([0.1, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.1, 0.1, 0.4, 0.4, 0.4, 0.4, 0.1, 0])
+        #expect(song.drops == [16, 96] && song.breakdowns == [80, 128])
+        #expect(song.peak == 16 && song.firstBar == 0)
+        #expect(song.exit(since: 16, playing: 75, earliest: 0, tail: 8) == 80)
+        #expect(song.exit(since: 16, playing: 75, earliest: 100, tail: 8) == 112)
+        #expect(song.exit(since: 16, playing: 75, earliest: 134, tail: 8) == nil)
+        #expect(map([0.4, 0.4, 0.4, 0.4]).peak == 0)
+    }
+
+    @Test func movesAreContinuousExceptForTheDrop() {
+        for style in [MixStyle.blend, .bassSwap, .filter] {
+            var last = style.moves(at: 0, of: 32)
+            #expect(last.fader == 0 && last.new.low == -1 && last.old == .init())
+            for beat in stride(from: 0.1, to: 32, by: 0.1) {
+                let moves = style.moves(at: beat, of: 32)
+                #expect(abs(moves.fader - last.fader) < 0.02 && abs(moves.old.low - last.old.low) < 0.11)
+                #expect(abs(moves.old.filter - last.old.filter) < 0.02 && abs(moves.new.mid - last.new.mid) < 0.02)
+                last = moves
+            }
+            #expect(last.fader > 0.99 && last.new == .init())
+            // Never two basslines at once, and the new one is there on the handover.
+            let drop = style.moves(at: 32 * style.handover, of: 32)
+            #expect(drop.new.low == 0 && (drop.old.low == -1 || drop.old.filter > 0.7))
+        }
+    }
+
+    @Test func loopRollShrinksTheLoopAndDropsOnTheBeat() async throws {
+        let first = try await track(bpm: 120, firstBeat: 0), second = try await track(bpm: 120, firstBeat: 0)
+        try mixer.add(MixStep(trackID: first))
+        try mixer.add(MixStep(trackID: second, style: .loopRoll, beats: 16, startAt: 4))
+        var loops: [Double] = [], entry = 0.0
+        try await run(upTo: 30) {
+            if mixer.isInTransition {
+                #expect(dj.crossfader == -1)
+                if dj.deck(.a).loop != nil, loops.last != dj.deck(.a).loopBeats { loops.append(dj.deck(.a).loopBeats) }
+                entry = dj.position(.b)
+            }
+            return mixer.played.count == 2 && !mixer.isInTransition
+        }
+        #expect(loops == [4, 2, 1, 0.5])
+        #expect(entry > 7.8 && entry < 8) // sixteen beats, switched just in time for the seventeenth
+        #expect(dj.crossfader == 1)
+    }
+
+    @Test func echoStartsTheNextTrackOnTheOldBeat() async throws {
+        let first = try await track(bpm: 120, firstBeat: 0), second = try await track(bpm: 90, firstBeat: 1)
+        try mixer.add(MixStep(trackID: first))
+        try mixer.add(MixStep(trackID: second, style: .echo, beats: 8, startAt: 4))
+        try await run(upTo: 7) { mixer.isInTransition }
+        #expect(dj.deck(.a).effects == [.echo] && !dj.deck(.b).isPlaying)
+        try await run(upTo: 7) { dj.deck(.b).isPlaying }
+        // The old track, stopped one 50 ms step ago, would reach 8 s when the new one reaches its first bar.
+        #expect(abs((dj.position(.a) + 0.05 - 8) - (dj.position(.b) - 1)) < 0.01)
+        #expect(dj.deck(.b).tempo == 0)
+    }
+
+    @Test func autoVariesStylesAndPlaysForTheWantedTime() async throws {
+        var ids: [Track.ID] = []
+        for bpm in [120.0, 122, 124, 90] { ids.append(try await track(bpm: bpm)) }
+        for id in ids { try mixer.add(MixStep(trackID: id, beats: 8, playSeconds: 15)) }
+        var styles: [MixStyle] = []
+        try await run(upTo: 90) {
+            if let style = mixer.progress?.style, styles.last != style { styles.append(style) }
+            return mixer.played.count == 4 && !mixer.isInTransition
+        }
+        #expect(styles == [.bassSwap, .filter, .echo])
     }
 
     @Test func touchingAControlTakesOver() async throws {
@@ -129,6 +209,7 @@ struct AutoMixTests {
         #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: fast, style: .blend)) }
         #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: 999)) }
         #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: double, beats: 1000)) }
+        #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: double, playSeconds: 1)) }
         try FileManager.default.removeItem(at: library.track(double)!.url)
         try mixer.add(MixStep(trackID: double))
         try mixer.add(MixStep(trackID: fast, style: .cut, startAt: 3))

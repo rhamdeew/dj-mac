@@ -24,6 +24,8 @@ struct MixView: View {
         }
         .padding(12)
         .background(Theme.background)
+        .environment(\.isAutomated, dj.autoMixer.control == .mixing)
+        .animation(.smooth(duration: 0.3), value: dj.autoMixer.control)
     }
 
     private var mixer: some View {

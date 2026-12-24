@@ -21,5 +21,8 @@
    - Build the helper once: `swift build -c release --package-path DJAgent`
    - Open DJ Mac, start `claude` in this folder and ask it to mix (`.mcp.json` and the `dj-mix` skill are picked up there)
    - Touching any deck or mixer control takes the mix back; "Let Agent Mix" returns it
+   - [x] Mix like a DJ: about 90 seconds per track, leave on a phrase or breakdown, land the next drop on the handover
+   - [x] Transitions: bass swap, filter, loop roll, blend, echo out, cut; `auto` varies them
+   - [x] Controls glide and glow while the agent moves them, with a transition progress bar
 
 Later: recording, stems, streaming services, Serato/djay import, more than two decks.

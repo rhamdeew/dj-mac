@@ -1,5 +1,29 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// An agent moves the controls. They glide and light up, so its moves can be followed.
+    @Entry var isAutomated = false
+}
+
+private struct Automated: ViewModifier {
+    let value: Double
+    let tint: Color
+    @Environment(\.isAutomated) private var isAutomated
+    @State private var glow = 0.0
+
+    func body(content: Content) -> some View {
+        content
+            .shadow(color: tint.opacity(glow), radius: 7)
+            // Values arrive 20 times a second. The hand on a control must not feel any delay.
+            .animation(isAutomated ? .smooth(duration: 0.25) : nil, value: value)
+            .onChange(of: value) {
+                guard isAutomated else { return }
+                glow = 1
+                withAnimation(.easeOut(duration: 0.9)) { glow = 0 }
+            }
+    }
+}
+
 /// Linear fader. Double-click resets it.
 struct Fader: View {
     let name: String
@@ -30,6 +54,7 @@ struct Fader: View {
                     .overlay(Rectangle().fill(tint).frame(width: vertical ? nil : 3, height: vertical ? 3 : nil))
                     .frame(width: vertical ? 32 : capLength, height: vertical ? capLength : 32)
                     .position(x: vertical ? middle : offset, y: vertical ? offset : middle)
+                    .modifier(Automated(value: value, tint: tint))
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 1).onChanged { drag in
@@ -69,6 +94,7 @@ struct Knob: View {
                     .rotationEffect(.degrees(value * 135))
             }
             .frame(width: 36, height: 36)
+            .modifier(Automated(value: value, tint: tint))
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 1)
                 .onChanged { drag in

@@ -27,24 +27,30 @@ let tools = [
         ]), annotations: [.readOnly(true)]),
     Tool(
         name: "get_track",
-        description: "Shape of a track: loudness and bass (0-10) for every 32 beats, with times in seconds. Shows intros, breaks and outros.",
+        description: "Shape of a track: drops, breakdowns, and loudness and bass (0-10) for every 32 beats. Times are in seconds.",
         inputSchema: schema(["track_id": trackID], required: ["track_id"]), annotations: [.readOnly(true)]),
     Tool(
         name: "queue_track",
         description: """
-        Adds a track to the end of the set with the transition into it. The app loads it and performs the transition on the \
-        beat. If nothing is playing, the first track starts right away. Beat-matched styles (blend, bass_swap, filter) need \
-        tempos within 12%, where half and double tempo count as equal; echo and cut work with any tempo.
+        Adds a track to the end of the set with the transition into it. The app plays each track for about play_seconds, \
+        leaves it on a phrase, skips the new track's intro and lands its drop on the handover, all on the beat. If nothing \
+        is playing, the first track starts right away. blend, bass_swap, filter and loop_roll need tempos within 12%, where \
+        half and double tempo count as equal; auto, echo and cut work with any tempo.
         """,
         inputSchema: schema([
             "track_id": trackID,
             "style": [
-                "type": "string", "enum": ["blend", "bass_swap", "filter", "echo", "cut"],
-                "description": "bass_swap (default): both together, bass changes over halfway. blend: plain fade. filter: old track thins out. echo: old track echoes away. cut: instant.",
+                "type": "string", "enum": ["auto", "bass_swap", "filter", "loop_roll", "blend", "echo", "cut"],
+                "description": """
+                auto (default): picks a fitting style and varies them. bass_swap: new track slips in without bass, then takes \
+                the bass. filter: old track thins out until the new one drops. loop_roll: old track stutters in a shrinking \
+                loop, then the drop. blend: slow fade. echo: old track echoes away under the drop. cut: instant.
+                """,
             ],
-            "beats": integer("Transition length, 4 to 128. Default 32, or 8 for echo"),
-            "start_at": number("Seconds into the PREVIOUS track where the transition starts. Default: a phrase near its end"),
-            "entry_at": number("Seconds into THIS track where it comes in. Default: its first bar"),
+            "play_seconds": number("About how long THIS track plays before the next takes over. Default 90"),
+            "beats": integer("Transition length, 4 to 128. Default 32; 16 for loop_roll, 8 for echo"),
+            "start_at": number("Seconds into the PREVIOUS track where the transition starts. Overrides its play_seconds"),
+            "entry_at": number("Seconds into THIS track where it comes in. Default: so that its drop lands on the handover"),
         ], required: ["track_id"])),
     Tool(name: "mix_now", description: "Starts the next queued transition at the coming bar instead of waiting.", inputSchema: schema()),
     Tool(name: "clear_queue", description: "Forgets all queued tracks. The current one keeps playing.", inputSchema: schema()),

@@ -43,12 +43,12 @@ public final class AgentServer {
         case "search_library": return search(arguments)
         case "get_track": return try await describe(try track(arguments))
         case "queue_track":
-            guard let style = MixStyle(rawValue: arguments.style ?? MixStyle.bassSwap.rawValue) else {
+            guard let style = MixStyle(rawValue: arguments.style ?? MixStyle.auto.rawValue) else {
                 throw Failure(errorDescription: "style must be one of: \(MixStyle.allCases.map(\.rawValue).joined(separator: ", ")).")
             }
             try mixer.add(MixStep(
-                trackID: try track(arguments).id, style: style, beats: arguments.beats ?? (style == .echo ? 8 : 32),
-                startAt: arguments.start_at, entryAt: arguments.entry_at))
+                trackID: try track(arguments).id, style: style, beats: arguments.beats,
+                startAt: arguments.start_at, entryAt: arguments.entry_at, playSeconds: arguments.play_seconds))
             return state()
         case "mix_now":
             try mixer.mixNow()
@@ -89,7 +89,7 @@ public final class AgentServer {
 
     private struct State: Encodable {
         struct Deck: Encodable { let deck: String, track: TrackInfo?, is_playing: Bool, bpm_now: Double?, position: Double }
-        struct Step: Encodable { let track: TrackInfo?, style: String, beats: Int }
+        struct Step: Encodable { let track: TrackInfo?, style: String, beats: Int?, play_seconds: Double }
         /// "agent" while the queue runs, "user" after a takeover, "idle" when nothing is planned.
         let control: String
         let decks: [Deck]
@@ -110,7 +110,8 @@ public final class AgentServer {
                     bpm_now: dj.currentBPM($0).map(rounded), position: rounded(dj.position($0)))
             },
             queue: mixer.queue.map {
-                State.Step(track: dj.library.track($0.trackID).map(TrackInfo.init), style: $0.style.rawValue, beats: $0.beats)
+                State.Step(track: dj.library.track($0.trackID).map(TrackInfo.init), style: $0.style.rawValue, beats: $0.beats,
+                    play_seconds: $0.playSeconds ?? AutoMixer.usualPlayTime)
             },
             in_transition: mixer.isInTransition,
             next_transition_in_seconds: mixer.nextStart.flatMap { start in
@@ -137,6 +138,8 @@ public final class AgentServer {
         let track: TrackInfo
         let first_beat: Double?
         let hot_cues: [Double]
+        /// Where the bass comes in hard, and where it falls away.
+        let drops: [Double], breakdowns: [Double]
         let sections_32_beats: [Section]
     }
 
@@ -152,9 +155,11 @@ public final class AgentServer {
             }
             return Details.Section(at: rounded(start), level: level(detail.peaks), bass: level(detail.lows))
         }
+        let map = track.beatGrid.map { SongMap(waveform: detail, grid: $0) }
         return Details(
             track: TrackInfo(track), first_beat: track.firstBeat.map(rounded),
-            hot_cues: track.hotCues.values.sorted().map(rounded), sections_32_beats: sections)
+            hot_cues: track.hotCues.values.sorted().map(rounded),
+            drops: map?.drops.map(rounded) ?? [], breakdowns: map?.breakdowns.map(rounded) ?? [], sections_32_beats: sections)
     }
 }
 

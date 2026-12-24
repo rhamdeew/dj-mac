@@ -3,47 +3,26 @@ import DJLibrary
 import Foundation
 import Observation
 
-public enum MixStyle: String, Codable, Sendable, CaseIterable {
-    /// Plain crossfade.
-    case blend
-    /// Both tracks together, with the bass handed over at the halfway point.
-    case bassSwap = "bass_swap"
-    /// The old track thins out to treble while the new one comes in.
-    case filter
-    /// The old track echoes away. Needs no matching tempo.
-    case echo
-    /// Instant switch. Needs no matching tempo.
-    case cut
-
-    public var matchesBeats: Bool { self != .echo && self != .cut }
-
-    /// Mixer settings at a point of the transition, 0...1.
-    func settings(at p: Double) -> (fader: Double, oldLow: Double, newLow: Double, oldFilter: Double) {
-        switch self {
-        case .blend: (p, 0, 0, 0)
-        case .bassSwap: (p < 0.25 ? p * 2 : p > 0.75 ? p * 2 - 1 : 0.5, p < 0.5 ? 0 : -1, p < 0.5 ? -1 : 0, 0)
-        case .filter: (max(p * 1.5 - 0.5, min(p * 2, 0.5)), 0, p < 0.5 ? -1 : 0, p * 0.8)
-        case .echo: (0.5 + p / 2, p < 0.25 ? 0 : -1, 0, 0)
-        case .cut: (1, 0, 0, 0)
-        }
-    }
-}
-
 /// One track of a planned set, and how to get into it.
 public struct MixStep: Identifiable, Sendable, Equatable {
     public internal(set) var id = 0
     public let trackID: Track.ID
     public let style: MixStyle
-    /// Length of the transition.
-    public let beats: Int
-    /// Seconds into the playing track. Nil picks a phrase near its end.
+    /// Length of the transition. Nil takes the usual length of the style.
+    public let beats: Int?
+    /// Seconds into the playing track. Nil picks a phrase after it has played long enough.
     public let startAt: Double?
-    /// Seconds into the new track. Nil starts at its first bar.
+    /// Seconds into the new track. Nil lines its drop up with the handover.
     public let entryAt: Double?
+    /// About how long this track plays before the next one takes over. Nil: `AutoMixer.usualPlayTime`.
+    public let playSeconds: Double?
 
-    public init(trackID: Track.ID, style: MixStyle = .bassSwap, beats: Int = 32, startAt: Double? = nil, entryAt: Double? = nil) {
-        (self.trackID, self.style, self.startAt, self.entryAt) = (trackID, style, startAt, entryAt)
-        self.beats = style == .cut ? 0 : beats
+    public init(
+        trackID: Track.ID, style: MixStyle = .auto, beats: Int? = nil, startAt: Double? = nil, entryAt: Double? = nil,
+        playSeconds: Double? = nil
+    ) {
+        (self.trackID, self.style, self.beats) = (trackID, style, beats)
+        (self.startAt, self.entryAt, self.playSeconds) = (startAt, entryAt, playSeconds)
     }
 }
 
@@ -63,34 +42,71 @@ public final class AutoMixer {
         init(_ text: String) { errorDescription = text }
     }
 
+    /// The next transition, worked out once its track is loaded.
+    private struct Plan: Equatable {
+        let style: MixStyle
+        let beats: Double
+        /// In the playing track.
+        var start: Double
+        /// In the new track: where it starts, and where it takes over.
+        let entry: Double, landing: Double
+    }
+
     private struct Transition {
         let step: MixStep
+        let plan: Plan
         let from: DeckID
-        let entry: Double
         /// Beats of the old track per second of the new one.
         let beatRate: Double
+        /// The user's loop length on the old deck.
+        let loopBeats: Double
+        /// Echo starts the new track at the end. Until then the old one keeps the time.
+        var isNewRunning: Bool
         var to: DeckID { from.other }
     }
+
+    /// For showing the running transition.
+    public struct Progress: Equatable, Sendable {
+        public let style: MixStyle
+        public let from: DeckID
+        public let beat: Double, beats: Double
+        /// Beat on which the new track takes over.
+        public let handover: Double
+    }
+
+    /// Seconds a track plays unless the agent asks for something else.
+    public static let usualPlayTime = 90.0
 
     public private(set) var control = Control.idle
     public private(set) var queue: [MixStep] = []
     /// Tracks started so far, oldest first.
     public private(set) var played: [Track.ID] = []
+    /// The running transition.
+    public private(set) var progress: Progress?
+    private var plan: Plan?
     /// Where the next transition starts, in seconds of the playing track.
-    public private(set) var nextStart: Double?
+    public var nextStart: Double? { plan?.start }
+    /// How the next transition will be done, once planned.
+    public var nextStyle: MixStyle? { plan?.style ?? queue.first?.style }
     /// Counts finished transitions and lost steps, so agents can wait for news.
     public private(set) var changes = 0
     public private(set) var lastProblem: String?
-    private var transition: Transition?
+    private var transition: Transition? {
+        didSet { if transition == nil { progress = nil } }
+    }
 
     @ObservationIgnored private unowned let dj: DJController
     @ObservationIgnored private var prepared: (step: Int, deck: DeckID)?
     @ObservationIgnored private var nextID = 1
+    /// Since which position the current track has had the floor, and for how long it should.
+    @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double)?
+    @ObservationIgnored private var lastStyle: MixStyle?
 
     /// Larger speed changes than this sound wrong in a long blend.
     private static let widestStretch = 0.12
     private static let beatsPerBar = 4.0
-    private static let beatsPerPhrase = 16.0
+    /// Act this many seconds early, since ticks are 50 ms apart and a late start would clip the kick.
+    private static let lead = 0.05
 
     init(dj: DJController) { self.dj = dj }
 
@@ -102,7 +118,8 @@ public final class AutoMixer {
     public func add(_ step: MixStep) throws -> MixStep {
         try requireControl()
         guard let track = dj.library.track(step.trackID) else { throw Problem("No track with id \(step.trackID).") }
-        guard step.style == .cut || (4...128).contains(step.beats) else { throw Problem("beats must be 4 to 128.") }
+        if step.style != .cut, let beats = step.beats, !(4...128).contains(beats) { throw Problem("beats must be 4 to 128.") }
+        if let seconds = step.playSeconds, !(15...3600).contains(seconds) { throw Problem("play_seconds must be 15 to 3600.") }
         for seconds in [step.startAt, step.entryAt].compactMap(\.self) where !seconds.isFinite || seconds < 0 {
             throw Problem("Times must be seconds from the start of a track.")
         }
@@ -122,9 +139,10 @@ public final class AutoMixer {
         try requireControl()
         guard !queue.isEmpty else { throw Problem("The queue is empty.") }
         guard transition == nil else { throw Problem("A transition is already running.") }
-        guard let deck = audibleDeck, let prepared, prepared.step == queue[0].id, dj.deck(prepared.deck).isLoaded,
-              !dj.deck(prepared.deck).isLoading else { throw Problem("The next track is still loading. Try again in a moment.") }
-        nextStart = nextBar(deck)
+        guard let deck = audibleDeck, plan != nil else {
+            throw Problem("The next track is still loading. Try again in a moment.")
+        }
+        plan!.start = nextBar(deck)
     }
 
     public func clearQueue() throws {
@@ -143,7 +161,7 @@ public final class AutoMixer {
 
     private func dropQueue() {
         queue = []
-        nextStart = nil
+        plan = nil
         prepared = nil
     }
 
@@ -154,16 +172,19 @@ public final class AutoMixer {
     }
 
     private func requireMatch(_ a: Track, _ b: Track) throws {
-        guard let first = a.beatGrid, let second = b.beatGrid else {
-            throw Problem("BPM is unknown for one of the tracks. Use echo or cut.")
-        }
-        let stretch = first.bpm / (second.bpm * dj.beatRatio(second, first)) - 1
-        guard abs(stretch) <= Self.widestStretch else {
+        guard let stretch = stretch(a, b) else { throw Problem("BPM is unknown for one of the tracks. Use auto, echo or cut.") }
+        guard stretch <= Self.widestStretch else {
             throw Problem("""
-            \(Int(first.bpm.rounded())) and \(Int(second.bpm.rounded())) BPM are too far apart to blend \
-            (\(Int((abs(stretch) * 100).rounded()))%, limit 12%). Use echo or cut, or pick a closer track.
+            \(Int(a.bpm!.rounded())) and \(Int(b.bpm!.rounded())) BPM are too far apart to blend \
+            (\(Int((stretch * 100).rounded()))%, limit 12%). Use auto, echo or cut, or pick a closer track.
             """)
         }
+    }
+
+    /// Speed change that brings `b` to the tempo of `a`.
+    private func stretch(_ a: Track?, _ b: Track?) -> Double? {
+        guard let first = a?.beatGrid, let second = b?.beatGrid else { return nil }
+        return abs(first.bpm / (second.bpm * dj.beatRatio(second, first)) - 1)
     }
 
     // MARK: User side
@@ -173,7 +194,7 @@ public final class AutoMixer {
         guard control == .mixing else { return }
         control = .user
         transition = nil
-        nextStart = nil
+        plan = nil
         prepared = nil
         changes += 1
     }
@@ -207,9 +228,10 @@ public final class AutoMixer {
         if dj.crossfader != side {
             dj.perform(.setCrossfader(dj.crossfader + (side - dj.crossfader).clamped(to: -0.025...0.025)))
         }
-        let start = nextStart ?? plannedStart(step, on: old)
-        nextStart = start
-        if dj.position(old) >= start { begin(step, from: old, start: start) }
+        let plan = plan ?? makePlan(step, from: old)
+        self.plan = plan
+        // On time to the sample for hard starts; soft ones may begin a moment late, as they are silent at first.
+        if dj.position(old) >= plan.start - (plan.style == .cut ? Self.lead : 0) { begin(step, plan, from: old) }
     }
 
     /// Loads the track on the deck that is not playing. Returns the deck once it is ready.
@@ -221,7 +243,7 @@ public final class AutoMixer {
         }
         if prepared?.step != step.id || prepared?.deck != deck {
             prepared = (step.id, deck)
-            nextStart = nil
+            plan = nil
             dj.perform(.load(deck, track.url))
             return nil
         }
@@ -236,7 +258,7 @@ public final class AutoMixer {
     private func lose(_ step: MixStep, _ problem: String) {
         queue.removeAll { $0.id == step.id }
         prepared = nil
-        nextStart = nil
+        plan = nil
         lastProblem = problem
         changes += 1
     }
@@ -252,7 +274,7 @@ public final class AutoMixer {
     private func took(_ step: MixStep) {
         queue.removeFirst()
         prepared = nil
-        nextStart = nil
+        plan = nil
         played.append(step.trackID)
     }
 
@@ -261,93 +283,153 @@ public final class AutoMixer {
         dj.perform(.setSync(deck, false))
         dj.perform(.setTempo(deck, 0))
         dj.perform(.setCrossfader(side(deck)))
-        dj.perform(.seek(deck, step.entryAt ?? firstBar(deck)))
+        // Open with the last eight bars before the first drop.
+        let map = songMap(deck)
+        let entry = step.entryAt ?? max(map.peak - 32 * 60 / (dj.trackBPM(deck) ?? 120), map.firstBar)
+        dj.perform(.seek(deck, entry))
         dj.perform(.play(deck))
+        floor = (deck, entry, step.playSeconds ?? Self.usualPlayTime)
         took(step)
         changes += 1
     }
 
-    private func begin(_ step: MixStep, from old: DeckID, start: Double) {
+    // MARK: Planning
+
+    private func makePlan(_ step: MixStep, from old: DeckID) -> Plan {
+        let new = old.other
+        var style = step.style
+        if style == .auto { style = pickStyle(from: old) }
+        // The grid may have changed since the track was queued.
+        if style.matchesBeats, !dj.canSync(new) { style = .echo }
+        let beats = style == .cut ? 0 : Double(step.beats ?? style.usualBeats)
+        let period = 60 / (dj.trackBPM(old) ?? 120)
+        let before = style.handover * beats * period
+
+        let earliest = nextBar(old)
+        let start: Double
+        if let wanted = step.startAt {
+            start = max(snap(wanted, on: old), earliest)
+        } else {
+            let current = floor?.deck == old ? floor! : (deck: old, since: 0, seconds: Self.usualPlayTime)
+            let exit = songMap(old).exit(
+                since: current.since, playing: current.seconds, earliest: earliest + before,
+                tail: (1 - style.handover) * beats * period)
+            start = max((exit ?? 0) - before, earliest)
+        }
+
+        let map = songMap(new)
+        // Echo and cut start the new track at the handover, the others let it run up to it.
+        let runUp = style.matchesBeats ? style.handover * beats / beatRate(new, from: old) : 0
+        let entry = step.entryAt.map { style.matchesBeats ? snap($0, on: new) : $0 } ?? max(map.peak - runUp, map.firstBar)
+        return Plan(style: style, beats: beats, start: start, entry: entry, landing: entry + runUp)
+    }
+
+    private func pickStyle(from old: DeckID) -> MixStyle {
+        guard let stretch = stretch(dj.track(on: old), dj.track(on: old.other)), stretch <= Self.widestStretch else {
+            return lastStyle == .echo ? .cut : .echo
+        }
+        let order: [MixStyle] = [.bassSwap, .filter, .loopRoll]
+        let next = lastStyle.flatMap(order.firstIndex).map { order[($0 + 1) % order.count] } ?? .bassSwap
+        // A loop roll builds up to a drop, so it needs one.
+        return next == .loopRoll && songMap(old.other).drops.isEmpty ? .bassSwap : next
+    }
+
+    private func songMap(_ deck: DeckID) -> SongMap {
+        SongMap(waveform: dj.deck(deck).waveform, grid: dj.beatGrid(deck) ?? BeatGrid(bpm: 120, firstBeat: 0))
+    }
+
+    /// Beats of the old track per second of the new one.
+    private func beatRate(_ new: DeckID, from old: DeckID) -> Double {
+        guard let grid = dj.beatGrid(new), let other = dj.beatGrid(old) else { return 2 }
+        return grid.bpm / 60 * dj.beatRatio(grid, other)
+    }
+
+    // MARK: Transitions
+
+    private func begin(_ step: MixStep, _ plan: Plan, from old: DeckID) {
         let new = old.other
         resetMixer(new)
         dj.perform(.setCrossfader(side(old)))
-        var ratio = 1.0
-        let isMatched = step.style.matchesBeats && dj.canSync(new)
-        if isMatched {
+        let rate = beatRate(new, from: old)
+        if plan.style.matchesBeats {
             // The playing deck must lead, also when the previous transition has not quite settled.
             if dj.syncLeader != old { dj.perform(.setSync(new, false)) }
             dj.perform(.setSync(new, true))
-            ratio = dj.beatRatio(dj.beatGrid(new)!, dj.beatGrid(old)!)
+            // Account for noticing the start a little late.
+            let late = (dj.position(old) - plan.start).clamped(to: 0...1) * (dj.trackBPM(old) ?? 120) / 60
+            dj.perform(.seek(new, plan.entry + late / rate))
         } else {
             dj.perform(.setSync(new, false))
             dj.perform(.setTempo(new, 0))
         }
-        let entry = step.entryAt.map { isMatched ? snap($0, on: new, to: Self.beatsPerBar) : $0 } ?? firstBar(new)
-        let beatRate = (dj.trackBPM(new) ?? 120) / 60 * ratio
-        // Account for noticing the start a little late.
-        let late = (dj.position(old) - start).clamped(to: 0...1) * (dj.trackBPM(old) ?? 120) / 60
-        dj.perform(.seek(new, entry + (isMatched ? late / beatRate : 0)))
-        if step.style == .echo { dj.perform(.setEffect(old, .echo, true)) }
-        let transition = Transition(step: step, from: old, entry: entry, beatRate: beatRate)
+        let transition = Transition(
+            step: step, plan: plan, from: old, beatRate: rate, loopBeats: dj.deck(old).loopBeats,
+            isNewRunning: plan.style.matchesBeats)
         apply(transition, at: 0)
-        dj.perform(.play(new))
+        if transition.isNewRunning { dj.perform(.play(new)) }
+        floor = (new, plan.landing, step.playSeconds ?? Self.usualPlayTime)
+        lastStyle = plan.style
         took(step)
         self.transition = transition
         advance(transition)
     }
 
     private func advance(_ transition: Transition) {
-        let beats = (dj.position(transition.to) - transition.entry) * transition.beatRate
-        let isOver = !dj.deck(transition.to).isPlaying || beats >= Double(transition.step.beats)
-        apply(transition, at: isOver ? 1 : max(beats / Double(transition.step.beats), 0))
-        guard isOver else { return }
-        dj.perform(.pause(transition.from))
-        resetMixer(transition.from)
+        let plan = transition.plan, old = transition.from, new = transition.to
+        if transition.isNewRunning {
+            let beat = (dj.position(new) - plan.entry) * transition.beatRate
+            // A loop roll ends with a hard switch, which must not come late.
+            let early = plan.style == .loopRoll ? Self.lead * transition.beatRate : 0
+            if dj.deck(new).isPlaying, beat < plan.beats - early { return apply(transition, at: max(beat, 0)) }
+        } else {
+            let bpm = dj.trackBPM(old) ?? 120
+            let left = plan.beats * 60 / bpm - (dj.position(old) - plan.start)
+            if dj.deck(old).isPlaying, left > Self.lead { return apply(transition, at: plan.beats - left * bpm / 60) }
+            // Start early by exactly what is left, so that the first kick lands on the old track's beat.
+            let runUp = dj.deck(old).isPlaying ? left.clamped(to: -0.2...Self.lead) / (1 + dj.deck(old).tempo) : 0
+            dj.perform(.seek(new, max(plan.landing - runUp, 0)))
+            dj.perform(.play(new))
+        }
+        apply(transition, at: plan.beats)
+        dj.perform(.pause(old))
+        if dj.deck(old).loop != nil { dj.perform(.toggleLoop(old)) }
+        dj.perform(.setLoopBeats(old, transition.loopBeats))
+        resetMixer(old)
         self.transition = nil
         changes += 1
     }
 
-    private func apply(_ transition: Transition, at progress: Double) {
-        let (fader, oldLow, newLow, oldFilter) = transition.step.style.settings(at: progress)
-        dj.perform(.setCrossfader(side(transition.from) * (1 - 2 * fader)))
-        dj.perform(.setEQ(transition.from, .low, oldLow))
-        dj.perform(.setEQ(transition.to, .low, newLow))
-        dj.perform(.setFilter(transition.from, oldFilter))
+    private func apply(_ transition: Transition, at beat: Double) {
+        let style = transition.plan.style, beats = transition.plan.beats, old = transition.from
+        let moves = style.moves(at: beat, of: beats)
+        dj.perform(.setCrossfader(side(old) * (1 - 2 * moves.fader)))
+        for (deck, channel) in [(old, moves.old), (transition.to, moves.new)] {
+            for (band, value) in [(EQBand.low, channel.low), (.mid, channel.mid), (.high, channel.high)]
+            where dj.deck(deck).eq[band] != value {
+                dj.perform(.setEQ(deck, band, value))
+            }
+            if dj.deck(deck).filter != channel.filter { dj.perform(.setFilter(deck, channel.filter)) }
+        }
+        guard beat < beats else { return }
+        if let loop = style.loop(at: beat, of: beats) {
+            if dj.deck(old).loopBeats != loop { dj.perform(.setLoopBeats(old, loop)) }
+            if dj.deck(old).loop == nil { dj.perform(.toggleLoop(old)) }
+        }
+        if style.echoes(at: beat, of: beats), !dj.deck(old).effects.contains(.echo) {
+            dj.perform(.setEffect(old, .echo, true))
+        }
+        progress = Progress(style: style, from: old, beat: beat, beats: beats, handover: style.handover * beats)
     }
 
     private func side(_ deck: DeckID) -> Double { deck == .a ? -1 : 1 }
 
-    // MARK: Timing
-
-    private func snap(_ seconds: Double, on deck: DeckID, to beats: Double, _ rule: FloatingPointRoundingRule = .toNearestOrEven) -> Double {
+    /// To the nearest bar line, or by another rule.
+    private func snap(_ seconds: Double, on deck: DeckID, _ rule: FloatingPointRoundingRule = .toNearestOrEven) -> Double {
         guard let grid = dj.beatGrid(deck) else { return seconds }
-        let length = beats * 60 / grid.bpm
-        let result = grid.firstBeat + ((seconds - grid.firstBeat) / length).rounded(rule) * length
-        return result < 0 ? result + length : result
+        let bar = Self.beatsPerBar * 60 / grid.bpm
+        let result = grid.firstBeat + ((seconds - grid.firstBeat) / bar).rounded(rule) * bar
+        return result < 0 ? result + bar : result
     }
 
-    private func nextBar(_ deck: DeckID) -> Double { snap(dj.position(deck), on: deck, to: Self.beatsPerBar, .up) }
-
-    /// The first bar with sound.
-    private func firstBar(_ deck: DeckID) -> Double {
-        let sound = Self.audibleRange(dj.deck(deck).waveform).lowerBound
-        // The first kick itself may be detected a moment after its beat line.
-        return min(snap(max(sound - 0.05, 0), on: deck, to: Self.beatsPerBar, .up), sound + 8)
-    }
-
-    /// Ends the transition with the music, on a phrase boundary.
-    private func plannedStart(_ step: MixStep, on deck: DeckID) -> Double {
-        let earliest = nextBar(deck)
-        if let start = step.startAt { return max(snap(start, on: deck, to: Self.beatsPerBar), earliest) }
-        let end = Self.audibleRange(dj.deck(deck).waveform).upperBound
-        let length = Double(step.beats) * 60 / (dj.trackBPM(deck) ?? 120)
-        return max(snap(end - length, on: deck, to: Self.beatsPerPhrase, .down), earliest)
-    }
-
-    /// Seconds between leading and trailing silence.
-    static func audibleRange(_ waveform: WaveformDetail) -> ClosedRange<Double> {
-        let first = waveform.peaks.firstIndex { $0 > 0.02 } ?? 0
-        let last = waveform.peaks.lastIndex { $0 > 0.02 } ?? max(waveform.peaks.count - 1, 0)
-        return Double(first) / WaveformDetail.pointsPerSecond...Double(last) / WaveformDetail.pointsPerSecond
-    }
+    private func nextBar(_ deck: DeckID) -> Double { snap(dj.position(deck) + Self.lead, on: deck, .up) }
 }
