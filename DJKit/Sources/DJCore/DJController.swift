@@ -124,7 +124,11 @@ public final class DJController {
     /// Selected rows of the library list.
     public var librarySelection: Set<Track.ID> = []
     /// The library list as shown, so that `browse` follows its search and order.
-    @ObservationIgnored public var visibleTracks: [Track.ID] = []
+    @ObservationIgnored public var visibleTracks: [Track.ID] = [] {
+        didSet {
+            if !librarySelection.isEmpty { librarySelection.formIntersection(visibleTracks) }
+        }
+    }
     @ObservationIgnored private var loopStarts: [DeckID: Double] = [:]
     @ObservationIgnored private let settings: UserDefaults?
     /// Performs mixes planned by an agent.

@@ -26,16 +26,29 @@ struct MixHistoryView: View {
                             }
                             ForEach(mix.steps.indices, id: \.self) { i in
                                 let step = mix.steps[i]
+                                let track = dj.library.track(step.trackID)
                                 HStack {
-                                    Text(dj.library.track(step.trackID)?.title ?? "Unavailable").lineLimit(1)
+                                    Text("\(i + 1)").monospacedDigit().foregroundStyle(.secondary)
+                                        .frame(minWidth: 16, alignment: .trailing)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(track?.title ?? "Unavailable").fontWeight(.medium)
+                                        if let artist = track?.artist, !artist.isEmpty {
+                                            Text(artist).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }.lineLimit(1)
                                     Spacer()
-                                    if i > 0 { Text(step.style.label).foregroundStyle(.secondary) }
+                                    if i > 0 {
+                                        Text(step.style.label).font(.caption).fixedSize()
+                                            .padding(.horizontal, 7).padding(.vertical, 3)
+                                            .background(.secondary.opacity(0.14), in: Capsule())
+                                    }
                                 }
                             }
                             Divider()
                         }
                     }
-                }.frame(height: 310)
+                }
+                .frame(height: min(310, CGFloat(dj.autoMixer.history.reduce(0) { $0 + 65 + 48 * $1.steps.count })))
             }
         }.frame(width: 350, alignment: .leading).padding(16)
     }

@@ -49,7 +49,7 @@ struct DJSettings: View {
             .disabled(busy || dj.hasPendingStemJobs)
         }
         .formStyle(.grouped)
-        .frame(width: 465, height: 550)
+        .frame(width: 465, height: 610)
         .task(id: dj.hasPendingStemJobs) {
             if !dj.hasPendingStemJobs { await updateCache() }
         }

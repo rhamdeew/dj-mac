@@ -52,37 +52,43 @@ struct DeckView: View {
     }
 
     private func header(_ deck: DeckState) -> some View {
-        HStack(spacing: 12) {
-            Text(id.label)
-                .font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
-                .frame(width: 36, height: 36)
-                .background(id.color, in: RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(deck.title ?? "No track loaded").font(.system(size: 16, weight: .semibold))
-                if let error = deck.error {
-                    Text(error).font(.system(size: 12)).foregroundStyle(.red).help(error)
-                } else {
-                    Text(deck.artist ?? " ").font(.system(size: 12)).foregroundStyle(.secondary)
+        GeometryReader { geo in
+            let compact = geo.size.width < 310
+            HStack(spacing: compact ? 6 : 12) {
+                Text(id.label)
+                    .font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
+                    .frame(width: 36, height: 36)
+                    .background(id.color, in: RoundedRectangle(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(deck.title ?? "No track loaded").font(.system(size: compact ? 13 : 16, weight: .semibold))
+                    if let error = deck.error {
+                        Text(error).font(.system(size: 12)).foregroundStyle(.red).help(error)
+                    } else {
+                        Text(deck.artist ?? " ").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
                 }
+                .lineLimit(1)
+                .help([deck.title, deck.artist].compactMap { $0 }.joined(separator: " — "))
+                Spacer(minLength: 0)
+                if deck.isLoading { ProgressView().controlSize(.small) }
+                if deck.isLoaded { bpm(compact: compact) }
             }
-            .lineLimit(1)
-            Spacer(minLength: 0)
-            if deck.isLoading { ProgressView().controlSize(.small) }
-            if deck.isLoaded { bpm }
         }
+        .frame(height: 44)
     }
 
-    private var bpm: some View {
-        HStack(spacing: 10) {
+    private func bpm(compact: Bool) -> some View {
+        HStack(spacing: compact ? 4 : 10) {
             VStack(alignment: .trailing, spacing: 0) {
                 Text(dj.currentBPM(id).map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "–")
-                    .font(.system(size: 22, weight: .medium)).monospacedDigit()
+                    .font(.system(size: compact ? 17 : 22, weight: .medium)).monospacedDigit()
                 Text("BPM").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             }
             VStack(spacing: 4) {
                 Button("Tap") { dj.send(.tapBPM(id)) }
                     .help("Click on every beat, at least 4 times, to correct the BPM")
-                Button("Set Beat") { dj.send(.setFirstBeat(id)) }
+                Button(compact ? "Set" : "Set Beat") { dj.send(.setFirstBeat(id)) }
+                    .accessibilityLabel("Set Beat")
                     .help("Marks the current position as the first beat of a bar and moves the beat lines there")
             }
             .controlSize(.small)

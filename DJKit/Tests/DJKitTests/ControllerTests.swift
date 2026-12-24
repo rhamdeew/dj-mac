@@ -182,6 +182,16 @@ struct ControllerTests {
         #expect(abs(dj.deck(.a).volume - 20.0 / 127) < 1e-9)
     }
 
+    @Test func filteringClearsOnlyHiddenSelections() {
+        let ids = library.tracks.map(\.id)
+        dj.visibleTracks = ids
+        dj.librarySelection = Set(ids)
+        dj.visibleTracks = [ids[1]]
+        #expect(dj.librarySelection == [ids[1]])
+        dj.visibleTracks = []
+        #expect(dj.librarySelection.isEmpty)
+    }
+
     @Test func encoderBrowsesAndLoads() async throws {
         let ids = library.tracks.map(\.id)
         dj.visibleTracks = ids

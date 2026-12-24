@@ -67,7 +67,8 @@ struct LibraryView: View {
         } label: {
             Label(playlist.name, systemImage: "music.note.list").lineLimit(1)
         }
-        .fixedSize().help("Smart playlists update as your library changes")
+        .frame(maxWidth: 200, alignment: .leading)
+        .help(playlist.name + " · Smart playlists update as your library changes")
     }
 
     private func playlistMenu(_ title: String, _ groups: [SmartPlaylist]) -> some View {
@@ -142,9 +143,9 @@ struct LibraryView: View {
                     Text(track.title)
                 }
             }
-            .width(min: 160, ideal: 380)
+            .width(min: 160, ideal: 250)
             TableColumn("Artist", value: \.artist, comparator: .localizedStandard)
-                .width(min: 100, ideal: 220)
+                .width(min: 100, ideal: 135)
             TableColumn("BPM", value: \.sortBPM) { track in
                 Text(track.bpm.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "–")
                     .monospacedDigit()
@@ -165,7 +166,7 @@ struct LibraryView: View {
             }
             .width(60)
             TableColumn("Album", value: \.album, comparator: .localizedStandard)
-                .width(min: 80, ideal: 200)
+                .width(min: 80, ideal: 125)
         } rows: {
             ForEach(rows) { track in
                 TableRow(track).draggable(track.url)
@@ -178,7 +179,10 @@ struct LibraryView: View {
             guard let track = ids.first.flatMap(library.track), let deck = dj.freeDeck else { return NSSound.beep() }
             dj.send(.load(deck, track.url))
         }
-        .onDeleteCommand { dj.send(.removeTracks(Array(dj.librarySelection))) }
+        .onDeleteCommand {
+            let selected = rows.map(\.id).filter(dj.librarySelection.contains)
+            if !selected.isEmpty { dj.send(.removeTracks(selected)) }
+        }
         .onChange(of: dj.librarySelection) { _, ids in
             if ids.count == 1, let id = ids.first { scroll.scrollTo(id) }
         }
