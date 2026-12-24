@@ -109,6 +109,27 @@ struct EffectsTests {
         #expect(abs(dj.position(.a) - 1.75) < 0.001)
     }
 
+    @Test func manualReverseContinuesUntilReleased() async throws {
+        try await play(sine(100))
+        _ = try render(1.5)
+        dj.send(.setReverse(.a, true))
+        var out = try render(0.85)
+        dj.refresh()
+        #expect(dj.deck(.a).isReversing)
+        dj.send(.setReverse(.a, false))
+        out += try render(0.15)
+        dj.refresh()
+        #expect(!dj.deck(.a).isReversing)
+        #expect(abs(dj.position(.a) - 2.5) < 0.001)
+        let jump = zip(out, out.dropFirst()).map { abs($1 - $0) }.max()!
+        #expect(jump < 0.02)
+        dj.send(.setReverse(.a, true))
+        _ = try render(0.1)
+        dj.send(.pause(.a))
+        _ = try render(0.1)
+        #expect(!engine.isReversing(.a))
+    }
+
     @Test func switchingEffectsDoesNotClick() async throws {
         try await play(sine(100))
         var out = try render(0.3)

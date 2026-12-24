@@ -161,6 +161,9 @@ public final class DJController {
             setPlaying(true, deck)
         case let .slipReverse(deck, beats):
             engine.slipReverse(deck, seconds: beats * 60 / (currentBPM(deck) ?? 120))
+        case let .setReverse(deck, on):
+            engine.setReverse(on, on: deck)
+            decks[deck]!.isReversing = on && engine.isPlaying(deck)
         case let .pause(deck):
             setPlaying(false, deck)
         case let .togglePlay(deck):

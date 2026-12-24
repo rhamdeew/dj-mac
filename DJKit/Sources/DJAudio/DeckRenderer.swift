@@ -36,6 +36,9 @@ final class DeckRenderer: @unchecked Sendable {
     private let publishCount = Atomic<UInt64>(0)
     private let scratching = Atomic<Bool>(false)
     private let keyLock = Atomic<Bool>(false)
+    // Positive values are timed frame counts. Negative values control the manual REV pad.
+    private static let startReverse = -1
+    private static let stopReverse = -2
     private let reverseRequest = Atomic<Int>(0)
     private let reversing = Atomic<Bool>(false)
     /// Loop in seconds; no loop when the end is not after the start. `loopCount` is odd while they change.
@@ -82,6 +85,11 @@ final class DeckRenderer: @unchecked Sendable {
     // MARK: Control thread
 
     var isReversing: Bool { reversing.load(ordering: .relaxed) }
+
+    func setReverse(_ on: Bool) {
+        guard !on || isPlaying else { return }
+        reverseRequest.store(on ? Self.startReverse : Self.stopReverse, ordering: .releasing)
+    }
 
     func slipReverse(seconds: Double) {
         guard isPlaying, !isReversing, seconds.isFinite, seconds > 0 else { return }
@@ -260,7 +268,13 @@ final class DeckRenderer: @unchecked Sendable {
             reverseLength = requested
             reverseLeft = requested
         }
-        if !isPlaying || seekPending || isScratching || jump != 0 {
+        if requested == Self.startReverse, reverseStep > 0 {
+            if reverseLeft == 0 { reversePosition = readPosition }
+            let available = Int(max(0, reversePosition) / reverseStep)
+            reverseLength = available + (reverseLeft > 0 ? fadeLength : 0)
+            reverseLeft = available
+        }
+        if requested == Self.stopReverse || !isPlaying || seekPending || isScratching || jump != 0 {
             reverseLeft = min(reverseLeft, fadeLength)
         }
         let maxDrift = Self.maxDrift * track.sampleRate
