@@ -50,12 +50,13 @@ struct Knob: View {
     let name: String
     let value: Double
     let tint: Color
+    let help: String
     let onChange: (Double) -> Void
 
     @State private var dragStart: Double?
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             ZStack {
                 Circle().trim(from: 0, to: 0.75)
                     .stroke(Theme.groove, style: StrokeStyle(lineWidth: 4, lineCap: .round))
@@ -64,10 +65,10 @@ struct Knob: View {
                     .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(135))
                 Circle().fill(Color(white: 0.22)).padding(6)
-                Capsule().fill(Theme.cap).frame(width: 3, height: 10).offset(y: -9)
+                Capsule().fill(Theme.cap).frame(width: 3, height: 9).offset(y: -7)
                     .rotationEffect(.degrees(value * 135))
             }
-            .frame(width: 42, height: 42)
+            .frame(width: 36, height: 36)
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 1)
                 .onChanged { drag in
@@ -80,7 +81,7 @@ struct Knob: View {
             Text(name).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
         }
         .adjustable(name, value: value, range: -1...1, onChange: onChange)
-        .help("\(name) EQ. Drag up or down, double-click to reset.")
+        .help("\(help) Drag up or down, double-click to reset.")
     }
 }
 

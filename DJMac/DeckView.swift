@@ -15,7 +15,7 @@ struct DeckView: View {
     var body: some View {
         let deck = dj.deck(id)
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 header(deck)
                 WaveformView(
                     overview: deck.overview, duration: deck.duration, tint: id.color,
@@ -28,6 +28,7 @@ struct DeckView: View {
                         }
                     }
                 CueLoopRow(dj: dj, id: id, shortcutsEnabled: shortcutsEnabled)
+                EffectsRow(dj: dj, id: id)
                 HStack(alignment: .bottom, spacing: 16) {
                     transport(deck)
                     JogWheel(dj: dj, id: id)

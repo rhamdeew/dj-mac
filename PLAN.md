@@ -10,7 +10,7 @@
    - [x] Key lock: keep pitch when tempo changes
    - [x] Cue points (saved per track) and beat loops
    - [x] Fader start: moving the crossfader toward a stopped deck starts it (toggle, off by default)
-   - [ ] Effects: filter, echo, reverb, flanger
+   - [x] Effects: filter, echo, reverb, flanger
    - [ ] Two outputs: main mix and headphones on separate devices (e.g. Mac speakers + earphones)
      - Pick a device for each; keep playing if one is unplugged
      - Cue button per deck to preview it in the headphones, plus headphone volume and cue/main blend

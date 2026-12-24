@@ -23,6 +23,9 @@ public struct DeckState: Sendable, Equatable {
     public var loop: ClosedRange<Double>?
     public var volume = 1.0
     public var eq: [EQBand: Double] = [.low: 0, .mid: 0, .high: 0]
+    public var filter = 0.0
+    public var effects: Set<Effect> = []
+    public var effectAmount = 0.5
     public var error: String?
 
     public var isLoaded: Bool { duration > 0 }
@@ -182,6 +185,17 @@ public final class DJController {
             let gain = value.clamped(to: -1...1)
             decks[deck]!.eq[band] = gain
             engine.setEQ(band, Float(gain), on: deck)
+        case let .setFilter(deck, value):
+            guard value.isFinite else { return }
+            decks[deck]!.filter = value.clamped(to: -1...1)
+            engine.setFilter(Float(decks[deck]!.filter), on: deck)
+        case let .setEffect(deck, effect, on):
+            if on { decks[deck]!.effects.insert(effect) } else { decks[deck]!.effects.remove(effect) }
+            applyEffects(deck)
+        case let .setEffectAmount(deck, value):
+            guard value.isFinite else { return }
+            decks[deck]!.effectAmount = value.clamped(to: 0...1)
+            applyEffects(deck)
         case let .setCrossfader(value):
             guard value.isFinite else { return }
             crossfader = value.clamped(to: -1...1)
@@ -213,12 +227,20 @@ public final class DJController {
     func refresh() {
         engine.collectGarbage()
         for deck in DeckID.allCases {
+            engine.setBeatLength(60 / (currentBPM(deck) ?? 120), on: deck)
             let playing = engine.isPlaying(deck)
             if decks[deck]!.isPlaying != playing { decks[deck]!.isPlaying = playing }
         }
         advanceBlend()
         followTempo()
         keepBeatsAligned()
+    }
+
+    private func applyEffects(_ deck: DeckID) {
+        for effect in Effect.allCases {
+            let amount = decks[deck]!.effects.contains(effect) ? decks[deck]!.effectAmount : 0
+            engine.setEffect(effect, amount: Float(amount), on: deck)
+        }
     }
 
     private func startByFader() {

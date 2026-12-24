@@ -345,10 +345,12 @@ final class DeckRenderer: @unchecked Sendable {
                 }
             }
             if useLock, gain > 0 {
+                readPosition += framesPerStep
                 let drift = position - readPosition
                 // Near original speed, close the gap by an inaudible speed change instead of splicing.
                 let creep = abs(velocity - 1) < 0.001 ? min(max(drift / maxDrift * 0.01, -0.0015), 0.0015) : 0
-                readPosition += framesPerStep * (1 + creep)
+                // Once caught up, read whole samples again for an exact copy of the original.
+                readPosition = creep != 0 && abs(drift) < 0.01 ? position : readPosition + framesPerStep * creep
                 if abs(drift) > maxDrift, fadeLeft == 0 {
                     fadingPosition = readPosition
                     fadeLeft = fadeLength

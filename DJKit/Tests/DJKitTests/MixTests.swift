@@ -248,4 +248,13 @@ struct MixTests {
         #expect(dj.position(.a) < 1.5)
         #expect(zip(out, out.dropFirst()).map { abs($0 - $1) }.max()! < 0.01)
     }
+
+    @Test func normalSpeedKeepsFullTreble() async throws {
+        try await load(.a, sine(15_000))
+        dj.send(.setCrossfader(-1))
+        dj.send(.play(.a))
+        let out = try engine.renderOffline(frames: 88_200)
+        #expect(abs(rms(out[8820..<17_640]) - rms(out.suffix(8820))) < 0.0001)
+        #expect(abs(rms(out.suffix(8820)) - 0.1768) < 0.002)
+    }
 }

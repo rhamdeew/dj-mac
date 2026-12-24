@@ -11,13 +11,13 @@ struct MixView: View {
             if let error = dj.outputError {
                 Label(error, systemImage: "speaker.slash.fill").foregroundStyle(.red)
             }
-            ParallelWaveforms(dj: dj).frame(height: 170)
+            ParallelWaveforms(dj: dj).frame(height: 150)
             HStack(spacing: 12) {
                 DeckView(dj: dj, id: .a, shortcutsEnabled: !isTyping)
                 mixer
                 DeckView(dj: dj, id: .b, shortcutsEnabled: !isTyping)
             }
-            .frame(height: 420)
+            .frame(height: 456)
             LibraryView(dj: dj, isTyping: $isTyping)
         }
         .padding(12)
@@ -58,17 +58,22 @@ struct MixView: View {
 
     private func channel(_ id: DeckID) -> some View {
         let deck = dj.deck(id)
-        return VStack(spacing: 10) {
+        return VStack(spacing: 9) {
             ForEach([EQBand.high, .mid, .low], id: \.self) { band in
-                Knob(name: String(describing: band).capitalized, value: deck.eq[band] ?? 0, tint: id.color) {
+                Knob(name: String(describing: band).capitalized, value: deck.eq[band] ?? 0, tint: id.color,
+                     help: "\(String(describing: band).capitalized) EQ.") {
                     dj.send(.setEQ(id, band, $0))
                 }
+            }
+            Knob(name: "Filter", value: deck.filter, tint: .white,
+                 help: "Left keeps only the bass, right keeps only the treble.") {
+                dj.send(.setFilter(id, $0))
             }
             Fader(name: "Volume \(id.label)", value: deck.volume, range: 0...1, reset: 1, tint: id.color) {
                 dj.send(.setVolume(id, $0))
             }
             .frame(width: 40)
-            .frame(minHeight: 80)
+            .frame(minHeight: 60)
         }
     }
 }

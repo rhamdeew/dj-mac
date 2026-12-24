@@ -10,17 +10,25 @@ public enum EQBand: Int, CaseIterable, Codable, Sendable {
     case low, mid, high
 }
 
-/// Deck -> EQ -> channel fader -> master -> limiter -> output.
+public enum Effect: String, CaseIterable, Codable, Sendable {
+    case echo, reverb, flanger
+}
+
+/// Deck and filter -> EQ -> channel fader -> echo and flanger -> master -> limiter -> output.
+/// Reverb runs beside the last step. Effects come after the fader so they ring out when a deck is faded away.
 @MainActor
 public final class MixEngine {
     private struct Channel {
         let renderer: DeckRenderer
         let eq: AVAudioUnitEQ
         let fader: AVAudioMixerNode
+        let filter: FilterKernel
+        let effects: EffectsKernel
+        let reverbSend: AVAudioMixerNode
         var volume: Float = 1
     }
 
-    public static let sampleRate = 44_100.0
+    public nonisolated static let sampleRate = 44_100.0
 
     private let engine = AVAudioEngine()
     private let format = AVAudioFormat(standardFormatWithSampleRate: MixEngine.sampleRate, channels: 2)!
@@ -49,14 +57,29 @@ public final class MixEngine {
         engine.attach(limiter)
         for deck in DeckID.allCases {
             let renderer = DeckRenderer(outputRate: Self.sampleRate)
-            let source = Self.makeSource(renderer, format: format)
+            let filter = FilterKernel(sampleRate: Self.sampleRate)
+            let source = Self.makeSource(renderer, filter: filter, format: format)
             let eq = Self.makeEQ()
             let fader = AVAudioMixerNode()
-            [source, eq, fader].forEach(engine.attach)
+            let (effectsNode, effects) = EffectsUnit.makeNode()
+            let reverbSend = AVAudioMixerNode()
+            let reverb = AVAudioUnitReverb()
+            reverb.loadFactoryPreset(.largeHall)
+            reverb.wetDryMix = 100
+            [source, eq, fader, effectsNode, reverbSend, reverb].forEach(engine.attach)
             engine.connect(source, to: eq, format: format)
             engine.connect(eq, to: fader, format: format)
-            engine.connect(fader, to: master, format: format)
-            channels[deck] = Channel(renderer: renderer, eq: eq, fader: fader)
+            engine.connect(fader, to: effectsNode, format: format)
+            engine.connect(effectsNode, to: [
+                AVAudioConnectionPoint(node: master, bus: master.nextAvailableInputBus),
+                AVAudioConnectionPoint(node: reverbSend, bus: 0),
+            ], fromBus: 0, format: format)
+            engine.connect(reverbSend, to: reverb, format: format)
+            engine.connect(reverb, to: master, fromBus: 0, toBus: master.nextAvailableInputBus, format: format)
+            // Mixer volumes set before connecting are lost.
+            reverbSend.outputVolume = 0
+            channels[deck] = Channel(
+                renderer: renderer, eq: eq, fader: fader, filter: filter, effects: effects, reverbSend: reverbSend)
         }
         engine.connect(master, to: limiter, format: format)
         engine.connect(limiter, to: engine.mainMixerNode, format: format)
@@ -145,6 +168,24 @@ public final class MixEngine {
         applyGains()
     }
 
+    /// - Parameter value: -1 (only bass) ... 0 (off) ... 1 (only treble)
+    public func setFilter(_ value: Float, on deck: DeckID) { channels[deck]!.filter.amount.value = value }
+
+    /// - Parameter amount: 0 (off) ... 1
+    public func setEffect(_ effect: Effect, amount: Float, on deck: DeckID) {
+        let channel = channels[deck]!
+        switch effect {
+        case .echo: channel.effects.echo.value = amount
+        case .flanger: channel.effects.flanger.value = amount
+        case .reverb: channel.reverbSend.outputVolume = amount
+        }
+    }
+
+    /// Seconds per beat as heard. Times the echo and flanger.
+    public func setBeatLength(_ seconds: Double, on deck: DeckID) {
+        channels[deck]!.effects.beat.value = Float(seconds)
+    }
+
     private func applyGains() {
         // Equal power: constant loudness across the fade.
         let angle = (crossfader + 1) * .pi / 4
@@ -175,7 +216,9 @@ public final class MixEngine {
     // MARK: Nodes
 
     /// Nonisolated so the render block is not tied to the main actor.
-    private nonisolated static func makeSource(_ renderer: DeckRenderer, format: AVAudioFormat) -> AVAudioSourceNode {
+    private nonisolated static func makeSource(
+        _ renderer: DeckRenderer, filter: FilterKernel, format: AVAudioFormat
+    ) -> AVAudioSourceNode {
         AVAudioSourceNode(format: format) { _, _, frameCount, bufferList in
             let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
             guard buffers.count == 2,
@@ -183,6 +226,7 @@ public final class MixEngine {
                   let right = buffers[1].mData?.assumingMemoryBound(to: Float.self)
             else { return kAudioUnitErr_FormatNotSupported }
             renderer.render(frameCount: Int(frameCount), left: left, right: right)
+            filter.process(left, right, count: Int(frameCount))
             return noErr
         }
     }

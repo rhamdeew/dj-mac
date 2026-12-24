@@ -39,6 +39,11 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case setVolume(DeckID, Double)
     /// -1 (cut) ... 1 (boost)
     case setEQ(DeckID, EQBand, Double)
+    /// -1 (only bass) ... 0 (off) ... 1 (only treble)
+    case setFilter(DeckID, Double)
+    case setEffect(DeckID, Effect, Bool)
+    /// 0...1. Strength of all effects on the deck.
+    case setEffectAmount(DeckID, Double)
     /// -1 (deck A) ... 1 (deck B)
     case setCrossfader(Double)
     /// When on, moving the crossfader toward a stopped deck starts it, if the other one is playing.

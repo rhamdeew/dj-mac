@@ -80,7 +80,7 @@ struct CueLoopRow: View {
     }
 }
 
-private struct PadLabel: View {
+struct PadLabel: View {
     let text: String
     let width: CGFloat
     let color: Color
