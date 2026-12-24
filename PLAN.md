@@ -28,4 +28,12 @@
    - [x] Add short flanger, filter and echo accents between transitions, timed to the beat grid
    - [x] Play a one-beat slip reverse in automix or with the REV pad on either deck
 
-Later: recording, stems, streaming services, Serato/djay import, more than two decks.
+Later: streaming services, Serato/djay import, more than two decks.
+
+## Phase 2
+
+1. [x] Match loud passages during automix using stereo RMS and the deck volume faders.
+2. [ ] Detect keys, display them in the library and help the agent plan harmonic mixes.
+3. [ ] Record the main mix.
+4. [ ] Add performance effects including slip roll, brake echo, stutter, phaser, ping-pong delay and slicer.
+5. [ ] Separate stems for independent vocal, drum and bass mixing.

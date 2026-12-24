@@ -16,6 +16,8 @@ public struct WaveformDetail: Sendable, Equatable {
     public static let pointsPerSecond = 200.0
     /// Peak level, 0...1.
     public var peaks: [Float] = []
+    /// Stereo RMS of a typical loud passage, excluding quiet intros and gaps.
+    public fileprivate(set) var programRMS: Float = 0
     /// Peak level below about 150 Hz: makes kicks visible in loud tracks.
     public var lows: [Float] = []
 
@@ -129,6 +131,18 @@ public final class LoadedTrack: @unchecked Sendable {
         // Two leading values carry the filter state from one block to the next.
         var input = [Float](repeating: 0, count: longest + 2), output = input
         var detail = WaveformDetail()
+        // Measure both channels independently so out-of-phase stereo cannot cancel.
+        let block = max(1, Int(sampleRate * 0.4))
+        var levels: [Float] = []
+        for start in stride(from: 0, to: frames, by: block) {
+            let count = min(block, frames - start)
+            let l = vDSP.rootMeanSquare(UnsafeBufferPointer(start: left + start, count: count))
+            let r = vDSP.rootMeanSquare(UnsafeBufferPointer(start: right + start, count: count))
+            let rms = sqrt((l * l + r * r) / 2)
+            if rms.isFinite && rms > 0.003 { levels.append(rms) }
+        }
+        levels.sort()
+        if !levels.isEmpty { detail.programRMS = levels[levels.count * 3 / 4] }
         detail.peaks.reserveCapacity(points)
         detail.lows.reserveCapacity(points)
         for point in 0..<points {

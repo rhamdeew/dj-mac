@@ -22,13 +22,13 @@ struct AutoMixTests {
     }
 
     /// A tone in the library, with a hand-made beat grid.
-    private func track(bpm: Double, firstBeat: Double = 0, seconds: Int = 24) async throws -> Track.ID {
+    private func track(bpm: Double, firstBeat: Double = 0, seconds: Int = 24, level: Float = 0.3) async throws -> Track.ID {
         let url = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(path: "\(UUID().uuidString).caf")
         let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
         let count = seconds * 44_100
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
         buffer.frameLength = AVAudioFrameCount(count)
-        for i in 0..<count { buffer.floatChannelData![0][i] = 0.3 * sinf(Float(i) * 0.06) }
+        for i in 0..<count { buffer.floatChannelData![0][i] = level * sinf(Float(i) * 0.06) }
         try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
         await library.importFiles([url])
         await library.waitForAnalysis()
@@ -49,6 +49,24 @@ struct AutoMixTests {
             time += 0.05
         }
         return time
+    }
+
+    @Test func matchesDifferentMastersWithoutBoostingQuietTracks() async throws {
+        for level: Float in [0.3, 0.6, 0.05] {
+            let id = try await track(bpm: 120, level: level)
+            try mixer.add(MixStep(trackID: id, style: .cut, startAt: 4))
+        }
+        func output() throws -> Float {
+            let samples = try engine.renderOffline(frames: 8820).suffix(4410)
+            return sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
+        }
+        try await run(upTo: 2) { mixer.played.count == 1 }
+        let first = try output()
+        try await run(upTo: 6) { mixer.played.count == 2 }
+        let second = try output()
+        #expect(abs(first - 0.1585) < 0.005 && abs(second - first) < 0.005)
+        try await run(upTo: 6) { mixer.played.count == 3 }
+        #expect(dj.deck(.a).volume == 1)
     }
 
     @Test func playsASetUnattended() async throws {

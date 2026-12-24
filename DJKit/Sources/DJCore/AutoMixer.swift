@@ -348,11 +348,16 @@ public final class AutoMixer {
         changes += 1
     }
 
-    private func resetMixer(_ deck: DeckID) {
+    private func resetMixer(_ deck: DeckID, incoming: Bool = false) {
         for band in [EQBand.low, .mid, .high] { dj.perform(.setEQ(deck, band, 0)) }
         for effect in Effect.allCases { dj.perform(.setEffect(deck, effect, false)) }
         dj.perform(.setFilter(deck, 0))
-        dj.perform(.setVolume(deck, 1))
+        // Aim for -16 dBFS RMS. Only attenuate, leaving quiet masters at unity.
+        // The channel fader is squared in MixEngine.
+        let level = Double(dj.deck(deck).waveform.programRMS)
+        let target = pow(10.0, -16.0 / 20)
+        let volume = incoming && level > target ? sqrt(target / level) : 1
+        dj.perform(.setVolume(deck, volume))
         dj.perform(.setKeyLock(deck, true))
     }
 
@@ -364,7 +369,7 @@ public final class AutoMixer {
     }
 
     private func startFirst(_ step: MixStep, on deck: DeckID) {
-        resetMixer(deck)
+        resetMixer(deck, incoming: true)
         dj.perform(.setSync(deck, false))
         dj.perform(.setTempo(deck, 0))
         dj.perform(.setCrossfader(side(deck)))
@@ -434,7 +439,7 @@ public final class AutoMixer {
     private func begin(_ step: MixStep, _ plan: Plan, from old: DeckID) {
         endAccent()
         let new = old.other
-        resetMixer(new)
+        resetMixer(new, incoming: true)
         dj.perform(.setCrossfader(side(old)))
         let rate = beatRate(new, from: old)
         if plan.style.matchesBeats {
