@@ -160,7 +160,7 @@ The controls remain live. Use two test tracks with disposable cue points and sta
 
 ## Build from source
 
-You need Xcode 26 or later. Current builds are made with Xcode 27. Open `DJMac.xcodeproj` and press Run (⌘R), or use the terminal:
+You need Xcode 26 or later. Open `DJMac.xcodeproj` and press Run (⌘R), or use the terminal:
 
 ```sh
 xcodebuild -project DJMac.xcodeproj -scheme DJMac -configuration Release -derivedDataPath DerivedData build
