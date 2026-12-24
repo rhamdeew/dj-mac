@@ -19,6 +19,9 @@ public struct Track: Identifiable, Sendable, Equatable {
     public let duration: Double
     public internal(set) var bpm: Double?
     public internal(set) var key: MusicalKey?
+    public internal(set) var energy: Int?
+    public internal(set) var genre = ""
+    public var sortEnergy: Int { energy ?? 0 }
     public var sortKey: Int { key?.wheelOrder ?? -1 }
     public internal(set) var bpmSource: BPMSource?
     /// Seconds to the first beat of a bar.

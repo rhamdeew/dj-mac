@@ -27,6 +27,8 @@ let tools = [
         """,
         inputSchema: schema([
             "query": ["type": "string"], "min_bpm": number("Lowest BPM"), "max_bpm": number("Highest BPM"),
+            "min_energy": integer("Minimum estimated energy, 1 to 10"),
+            "max_energy": integer("Maximum estimated energy, 1 to 10"),
             "compatible_with": integer("Track ID. Return other tracks with the same, relative or neighboring Camelot key. Excludes unknown keys."),
             "limit": integer("Most tracks to return, 50 by default, 200 at most"),
         ]), annotations: [.readOnly(true)]),

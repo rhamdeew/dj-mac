@@ -19,6 +19,7 @@ You choose the tracks and plan the transitions. The app performs them on the bea
 
 ## Choosing the order
 
+- Use estimated energy (1–10) to shape the set. Search with `min_energy` or `max_energy` for a specific mood. Unknown scores are excluded by energy filters.
 - Keep neighbours within 6% BPM. Up to 12% can be blended but sounds stretched. 70 and 140 count as equal.
 - For long overlaps, call `search_library` with `compatible_with` set to the last planned track ID
   (or the playing track ID if the queue is empty). Combine it with BPM and mood preferences.

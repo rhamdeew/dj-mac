@@ -184,7 +184,8 @@ public final class Library {
         }
 
         await Self.forEachConcurrent(jobs, limit: limit) { job in
-            (id: job.id, analysis: try? BPMDetector.analyze(url: job.url, knownBPM: job.bpm))
+            let analysis = try? BPMDetector.analyze(url: job.url, knownBPM: job.bpm)
+            return (id: job.id, analysis: analysis, genre: await TrackTags.read(job.url).genre)
         } handle: { result in
             self.analyzing.done += 1
             guard self.activeAnalysis.contains(result.id), var track = self.track(result.id) else { return }
@@ -196,6 +197,8 @@ public final class Library {
             track.isAnalyzed = true
             // Keep values the user set while this was running.
             track.key = analysis.key
+            track.genre = result.genre ?? track.genre
+            track.energy = analysis.energy
             if let grid = analysis.grid {
                 if track.bpm == nil {
                     track.bpm = grid.bpm

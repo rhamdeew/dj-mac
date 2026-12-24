@@ -117,6 +117,10 @@ struct LibraryView: View {
                     .help("Estimated Camelot code and musical key")
             }
             .width(82)
+            TableColumn("Energy", value: \.sortEnergy) { track in
+                Text(track.energy.map { "\($0)/10" } ?? "–").monospacedDigit()
+                    .help("Estimated from attacks, sustained level and tempo")
+            }.width(60)
             TableColumn("Time", value: \.duration) { track in
                 Text(Duration.seconds(track.duration), format: .time(pattern: .minuteSecond)).monospacedDigit()
             }

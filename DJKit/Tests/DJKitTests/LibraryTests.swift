@@ -38,6 +38,18 @@ private func temporaryFolder() throws -> URL {
 
 @MainActor
 struct LibraryTests {
+    @Test func energyTracksDensityAndIgnoresSilence() throws {
+        var input = BPMDetector.Onsets(rate: 100, delay: 0)
+        input.loudness = [0]
+        input.full = Array(repeating: 0, count: 1000)
+        #expect(BPMDetector.energy(input, bpm: 120) == nil)
+        input.loudness = [0.2, 0.6]
+        let slow = try #require(BPMDetector.energy(input, bpm: 90))
+        for i in stride(from: 10, to: 990, by: 12) { input.full[i] = 4 }
+        let busy = try #require(BPMDetector.energy(input, bpm: 140))
+        #expect(busy > slow && busy <= 10)
+    }
+
     @Test func repairsConfirmedCyrillicOnly() throws {
         let url = URL(filePath: "/music/04. Техномафия.mp3")
         #expect(TrackTags.repairedTitle("Òåõíîìàôèÿ", url: url) == "Техномафия")
@@ -124,10 +136,13 @@ struct LibraryTests {
         var track = Track(url: folder.appending(path: "test.caf"), title: "Test", artist: "", album: "",
                           duration: 60, bpm: 120, bpmSource: .manual, firstBeat: 0.3, isAnalyzed: true)
         track.key = MusicalKey(rawValue: 0)
+        track.energy = 8
+        track.genre = "House"
         let id = try store.insert([track])[0].id
         let library = try Library(path: path)
         library.setBPM(124, for: id)
         let saved = try #require(try Library(path: path).track(id))
+        #expect(saved.energy == 8 && saved.genre == "House")
         #expect(saved.key == track.key && saved.firstBeat == 0.3 && saved.bpm == 124)
     }
 

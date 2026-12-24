@@ -81,9 +81,12 @@ public final class AgentServer {
     private struct TrackInfo: Encodable {
         let track_id: Int64, title: String, artist: String, bpm: Double?, seconds: Double
 
-        let key: String?, camelot: String?
+        let key: String?, camelot: String?, genre: String?
+        let energy: Int?
 
         init(_ track: Track) {
+            energy = track.energy
+            genre = track.genre.isEmpty ? nil : track.genre
             key = track.key?.name
             camelot = track.key?.wheel
             (track_id, title, artist) = (track.id, track.title, track.artist)
@@ -138,7 +141,14 @@ public final class AgentServer {
             }
             reference = key
         }
+        let low = arguments.min_energy ?? 1, high = arguments.max_energy ?? 10
+        guard low >= 1, high <= 10, low <= high else {
+            throw Failure(errorDescription: "Energy must be an ordered range from 1 to 10.")
+        }
         let found = dj.library.search(arguments.query ?? "").filter {
+            if arguments.min_energy != nil || arguments.max_energy != nil {
+                guard let energy = $0.energy, (low...high).contains(energy) else { return false }
+            }
             if let reference {
                 guard $0.id != arguments.compatible_with, let key = $0.key, reference.matches(key) else { return false }
             }

@@ -1,6 +1,7 @@
 import AVFoundation
 
 public struct TrackTags: Sendable {
+    public var genre: String?
     public var title: String?
     public var artist: String?
     public var album: String?
@@ -16,6 +17,12 @@ public struct TrackTags: Sendable {
         tags.title = tags.title.map { repairedTitle($0, url: url) }
         tags.artist = await string(.commonIdentifierArtist, in: common)
         tags.album = await string(.commonIdentifierAlbumName, in: common)
+        for id in [AVMetadataIdentifier.id3MetadataContentType, .iTunesMetadataUserGenre] {
+            if let genre = await string(id, in: all) {
+                tags.genre = genre
+                break
+            }
+        }
         for id in [AVMetadataIdentifier.id3MetadataBeatsPerMinute, .iTunesMetadataBeatsPerMin] {
             if let value = await number(id, in: all), Library.bpmRange.contains(value) {
                 tags.bpm = value

@@ -36,7 +36,7 @@ final class LibraryStore {
                 bpm_source TEXT,
                 analyzed INTEGER NOT NULL DEFAULT 0,
                 first_beat REAL,
-                musical_key INTEGER
+                musical_key INTEGER, energy INTEGER, genre TEXT
             )
             """)
         try run("""
@@ -50,6 +50,13 @@ final class LibraryStore {
         // Libraries from before beat grids: add the column and analyze every track again.
         var columns: Set<String> = []
         try run("SELECT name FROM pragma_table_info('tracks')") { columns.insert(String(cString: sqlite3_column_text($0, 0))) }
+        if !columns.contains("energy") || !columns.contains("genre") {
+            try transaction {
+                if !columns.contains("energy") { try run("ALTER TABLE tracks ADD COLUMN energy INTEGER") }
+                if !columns.contains("genre") { try run("ALTER TABLE tracks ADD COLUMN genre TEXT") }
+                try run("UPDATE tracks SET analyzed = 0")
+            }
+        }
         if !columns.contains("first_beat") {
             try transaction {
                 try run("ALTER TABLE tracks ADD COLUMN first_beat REAL")
@@ -72,7 +79,7 @@ final class LibraryStore {
             cues[sqlite3_column_int64(row, 0), default: [:]][Int(sqlite3_column_int64(row, 1))] = sqlite3_column_double(row, 2)
         }
         var tracks: [Track] = []
-        try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key FROM tracks") { row in
+        try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key, energy, genre FROM tracks") { row in
             func text(_ column: Int32) -> String { sqlite3_column_text(row, column).map { String(cString: $0) } ?? "" }
             var track = Track(
                 id: sqlite3_column_int64(row, 0), url: URL(filePath: text(1)),
@@ -84,6 +91,8 @@ final class LibraryStore {
             if sqlite3_column_type(row, 10) != SQLITE_NULL {
                 track.key = MusicalKey(rawValue: Int(sqlite3_column_int(row, 10)))
             }
+            if sqlite3_column_type(row, 11) != SQLITE_NULL { track.energy = Int(sqlite3_column_int(row, 11)) }
+            track.genre = text(12)
             track.hotCues = cues[track.id] ?? [:]
             tracks.append(track)
         }
@@ -96,8 +105,8 @@ final class LibraryStore {
             try tracks.map { track in
                 try run(
                     """
-                    INSERT INTO tracks (path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO tracks (path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key, energy, genre)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [.text(track.url.path), .text(track.title), .text(track.artist), .text(track.album),
                      .double(track.duration)] + Self.analysisValues(track))
@@ -111,7 +120,7 @@ final class LibraryStore {
     func updateAnalysis(_ tracks: [Track]) throws {
         try transaction {
             for track in tracks {
-                try run("UPDATE tracks SET bpm = ?, bpm_source = ?, analyzed = ?, first_beat = ?, musical_key = ? WHERE id = ?",
+                try run("UPDATE tracks SET bpm = ?, bpm_source = ?, analyzed = ?, first_beat = ?, musical_key = ?, energy = ?, genre = ? WHERE id = ?",
                         Self.analysisValues(track) + [.int(track.id)])
             }
         }
@@ -139,7 +148,8 @@ final class LibraryStore {
     private static func analysisValues(_ track: Track) -> [Value] {
         [track.bpm.map(Value.double) ?? .null, track.bpmSource.map { .text($0.rawValue) } ?? .null,
          .int(track.isAnalyzed ? 1 : 0), track.firstBeat.map(Value.double) ?? .null,
-         track.key.map { .int(Int64($0.rawValue)) } ?? .null]
+         track.key.map { .int(Int64($0.rawValue)) } ?? .null,
+         track.energy.map { .int(Int64($0)) } ?? .null, .text(track.genre)]
     }
 
     private var lastError: StoreError { StoreError(message: String(cString: sqlite3_errmsg(db))) }

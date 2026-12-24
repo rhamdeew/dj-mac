@@ -44,11 +44,31 @@ public enum BPMDetector {
         try analyze(url: url, knownBPM: knownBPM).grid
     }
 
-    static func analyze(url: URL, knownBPM: Double?) throws -> (grid: BeatGrid?, key: MusicalKey?) {
+    static func analyze(url: URL, knownBPM: Double?) throws -> (grid: BeatGrid?, key: MusicalKey?, energy: Int?) {
         let onsets = try onsets(url: url)
         guard let bpm = knownBPM ?? tempo(envelope: onsets.full, rate: onsets.rate),
-              let firstBeat = firstBeat(onsets, bpm: bpm) else { return (nil, onsets.key) }
-        return (BeatGrid(bpm: bpm, firstBeat: firstBeat), onsets.key)
+              let firstBeat = firstBeat(onsets, bpm: bpm) else { return (nil, onsets.key, energy(onsets, bpm: knownBPM)) }
+        return (BeatGrid(bpm: bpm, firstBeat: firstBeat), onsets.key, energy(onsets, bpm: bpm))
+    }
+
+    /// Relative 1–10 estimate from attack density, sustained level and tempo.
+    /// Normalize against the track itself so mastering gain has little influence.
+    static func energy(_ input: Onsets, bpm: Double?) -> Int? {
+        let flux = input.full
+        guard flux.count >= Int(input.rate), let peak = input.loudness.max(), peak > 0.001 else { return nil }
+        let mean = flux.reduce(0, +) / Float(flux.count)
+        var hits = 0, last = -100
+        for i in 1..<(flux.count - 1) where i - last >= Int(input.rate * 0.075) {
+            if flux[i] > mean * 1.5 && flux[i] > flux[i - 1] && flux[i] >= flux[i + 1] {
+                hits += 1
+                last = i
+            }
+        }
+        let density = min(1, Double(hits) * input.rate / Double(flux.count) / 7)
+        let sustain = min(1, Double(input.loudness.reduce(0, +) / Float(input.loudness.count) / peak) * 3)
+        let pace = min(1, max(0, ((bpm ?? 100) - 70) / 80))
+        let score = 1 + 4 * density + 3 * sustain + 2 * pace
+        return score.isFinite ? Int(score.rounded()) : nil
     }
 
     // MARK: Onsets
