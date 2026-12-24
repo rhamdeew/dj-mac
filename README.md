@@ -1,5 +1,7 @@
 # DJ Mac
 
+[![Build](https://github.com/rhamdeew/dj-mac/actions/workflows/build.yml/badge.svg)](https://github.com/rhamdeew/dj-mac/actions/workflows/build.yml)
+
 A two-deck DJ app for macOS, written in Swift. Mix by hand, with a Numark DJ2GO2 controller, or let an AI agent plan the set while the app performs the transitions on the beat.
 
 ## Features
@@ -13,21 +15,21 @@ A two-deck DJ app for macOS, written in Swift. Mix by hand, with a Numark DJ2GO2
 - **Outputs:** main mix and headphones on separate devices, with a cue button per deck
 - **Recording:** saves the main mix as a stereo 24-bit, 44.1 kHz WAV
 - **Agent mixing:** an MCP server lets an agent search your library and queue tracks
+- **Controllers:** Numark DJ2GO2 and an [Android app](https://github.com/rhamdeew/dj-mac-controller) over USB
 
-## Quick start
+## Quickstart
 
-You need macOS 15 or later and Xcode 26 or later.
+1. Download the DMG from [Releases](https://github.com/rhamdeew/dj-mac/releases) and drag **DJMac** onto **Applications**. You need a Mac with Apple silicon and macOS 15 or later.
+2. Open the app. The first time, allow it under **System Settings > Privacy & Security > Open Anyway**, because it is not notarized by Apple.
+3. Drop a music folder onto the library and double-click two tracks.
 
-1. Open `DJMac.xcodeproj` in Xcode.
-2. Select the `DJMac` scheme and press Run (⌘R).
-3. Import some music and load a track on each deck.
+The [quickstart manual](docs/QUICKSTART.md) has the steps for each setup:
 
-Or build from the terminal:
-
-```sh
-xcodebuild -project DJMac.xcodeproj -scheme DJMac -configuration Release -derivedDataPath DerivedData build
-open DerivedData/Build/Products/Release/DJMac.app
-```
+| Setup | What you get |
+|---|---|
+| [Mac app only](docs/QUICKSTART.md#1-mac-app-only) | Mix by hand with the mouse and keyboard |
+| [Mac app + agent](docs/QUICKSTART.md#2-mac-app--agent) | Claude Code or another MCP agent picks the tracks, the app mixes them |
+| [Mac app + Android app](docs/QUICKSTART.md#3-mac-app--android-app) | Your phone becomes a controller over USB |
 
 ## Reading the controls
 
@@ -76,20 +78,25 @@ The app runs the worker offline. To use a different environment, set `DJMAC_STEM
 
 ## Let an agent mix
 
-1. Build the MCP helper once:
+The agent picks the tracks and the app performs the transitions. The [quickstart](docs/QUICKSTART.md#2-mac-app--agent) shows how to connect Claude Code to the installed app.
 
-   ```sh
-   swift build -c release --package-path DJAgent
-   ```
+To use a clone of this repository instead:
 
+1. Build the MCP helper with `swift build -c release --package-path DJAgent`.
 2. Open DJ Mac and import some music.
-3. Start `claude` in this folder and ask it to play a set, such as "play an hour of deep house".
-
-Claude Code picks up `.mcp.json` and the `dj-mix` skill from this folder.
+3. Start `claude` in this folder and ask it to play a set, such as "play an hour of deep house". It picks up `.mcp.json` and the `dj-mix` skill from here.
 
 Touch any deck or mixer control to take over. Press **Let Agent Mix** to hand the mix back.
 
-Transition styles are `auto`, `bass_swap`, `filter`, `loop_roll`, `tempo_ride`, `blend`, `echo` and `cut`.
+| Transition style | What you hear |
+|---|---|
+| `auto` | The default. Keeps the beat going with one of the next three, and uses `echo` if tempos are over 25% apart or unknown |
+| `bass_swap` | The new track slips in without bass, then takes the bass over |
+| `filter` | The tracks trade the bass, then the old one thins out |
+| `tempo_ride` | The old track glides to the new tempo first, for tempos 8–25% apart |
+| `blend`, `loop_roll`, `echo`, `cut` | A slow fade, a shrinking loop, an echo out and an instant switch, when you ask for them |
+
+The agent's tools are `get_state`, `search_library`, `get_track`, `queue_track`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.
 
 ## Library and set planning
 
@@ -139,6 +146,10 @@ The controls remain live. Use two test tracks with disposable cue points and sta
 | Sampler mode | Check Echo, Reverb, Flanger and Key Lock in order, including their lights. |
 | Disconnect | With outputs low, unplug during a Cue preview, then during a scratch. Check release and reconnection each time. |
 
+## Android controller
+
+[DJ Mac Controller](https://github.com/rhamdeew/dj-mac-controller) sends the same MIDI messages as a DJ2GO2 over a USB cable, plus an effect amount slider. Rename the phone to `DJ2GO2 Phone` in Audio MIDI Setup so that DJ Mac accepts it. See the [quickstart](docs/QUICKSTART.md#3-mac-app--android-app). DJ Mac uses one controller at a time.
+
 ## Good to know
 
 - Music files stay where they are. The library is stored in `~/Library/Application Support/DJMac/library.sqlite`.
@@ -147,6 +158,28 @@ The controls remain live. Use two test tracks with disposable cue points and sta
 - Bluetooth headphones lag behind the main output.
 - One recording can last about 4 hours 30 minutes, the WAV size limit.
 
+## Build from source
+
+You need Xcode 26 or later. Current builds are made with Xcode 27. Open `DJMac.xcodeproj` and press Run (⌘R), or use the terminal:
+
+```sh
+xcodebuild -project DJMac.xcodeproj -scheme DJMac -configuration Release -derivedDataPath DerivedData build
+open DerivedData/Build/Products/Release/DJMac.app
+```
+
+To make a DMG with the agent helper and skill inside, run `scripts/make-dmg.sh`. It writes to `dist/`.
+
+### Releases
+
+GitHub Actions tests every push to `main` and every pull request, and attaches a DMG to the run. Pushing a version tag publishes a release with the DMG:
+
+```sh
+git tag v0.1
+git push origin v0.1
+```
+
+The DMG is not signed with an Apple Developer ID.
+
 ## Development
 
 | Folder | Contents |
@@ -154,6 +187,8 @@ The controls remain live. Use two test tracks with disposable cue points and sta
 | `DJMac/` | SwiftUI app |
 | `DJKit/` | Audio engine, library, sync, automix, MIDI and agent server, with tests |
 | `DJAgent/` | `djmac-mcp`, the MCP helper that talks to the running app |
+| `docs/` | Quickstart manual |
+| `scripts/` | DMG packaging |
 
 Run the tests:
 
