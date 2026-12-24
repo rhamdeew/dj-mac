@@ -23,7 +23,7 @@ let tools = [
         description: """
         Finds tracks by title, artist, album, BPM and harmonic compatibility. Results include key, camelot, genre and energy (1–10) when known. \
         For a long blend, try compatible_with using the last planned track ID and a close BPM range. If no match fits, \
-        retry without compatible_with and use echo or cut for distant keys.
+        retry without compatible_with and use shorter transitions (16 beats) for distant keys.
         """,
         inputSchema: schema([
             "query": ["type": "string"], "min_bpm": number("Lowest BPM"), "max_bpm": number("Highest BPM"),
@@ -42,16 +42,18 @@ let tools = [
         Adds a track to the end of the set with the transition into it. The app plays each track for about play_seconds, \
         leaves it on a phrase, skips the new track's intro and lands its drop on the handover, all on the beat. If nothing \
         is playing, the first track starts right away. blend, bass_swap, filter and loop_roll need tempos within 12%, where \
-        half and double tempo count as equal; auto, echo and cut work with any tempo.
+        half and double tempo count as equal; tempo_ride works within 25%; auto, echo and cut work with any tempo.
         """,
         inputSchema: schema([
             "track_id": trackID,
             "style": [
-                "type": "string", "enum": ["auto", "bass_swap", "filter", "loop_roll", "blend", "echo", "cut"],
+                "type": "string", "enum": ["auto", "bass_swap", "filter", "loop_roll", "tempo_ride", "blend", "echo", "cut"],
                 "description": """
-                auto (default): picks a fitting style and varies them. bass_swap: new track slips in without bass, then takes \
-                the bass. filter: old track thins out until the new one drops. loop_roll: old track stutters in a shrinking \
-                loop, then the drop. blend: slow fade. echo: old track echoes away under the drop. cut: instant.
+                auto (default): keeps the beat going, by bass_swap, filter or tempo_ride. Prefer it. bass_swap: new track slips in without bass, then takes \
+                the bass. filter: they trade the bass, then the old track thins out. loop_roll: old track stutters in a shrinking \
+                loop, then the drop. tempo_ride: old track glides to the new tempo, then trades the bass. blend: slow fade. \
+                These break the flow, so only use them when asked or if tempos are over 25% apart: loop_roll, echo (old track \
+                echoes away under the drop), cut (instant).
                 """,
             ],
             "play_seconds": number("About how long THIS track plays before the next takes over. Defaults to the app setting, initially 90"),

@@ -37,7 +37,7 @@ Later: streaming services, more than two decks.
 1. [x] Match loud passages during automix using stereo RMS and the deck volume faders.
 2. [x] Detect keys, display them in the library and help the agent plan harmonic mixes.
    - Existing tracks are analyzed in the background on launch. Uncertain keys stay blank.
-   - Prefer compatible Camelot codes. For distant keys, auto uses echo or cut. Explicit styles still take priority.
+   - Prefer compatible Camelot codes. For distant keys, auto shortens the overlap to 16 beats. Explicit styles still take priority.
    - [x] Let agents filter MCP library searches by harmonic compatibility with a reference track.
 3. [x] Record the main mix.
    - Click REC and choose a WAV file. Click the stop icon beside the timer to finish.

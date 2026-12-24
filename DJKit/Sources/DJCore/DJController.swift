@@ -660,6 +660,13 @@ public final class DJController {
         followTempo()
     }
 
+    /// Moves the leader, and with it both decks, from its tempo `start` towards the other track's own tempo.
+    func rideTempo(_ leader: DeckID, from start: Double, share: Double) {
+        guard let state = sync, state.leader == leader, let tempos = syncTempos(state) else { return }
+        homeTempo[leader] = start + (tempos.to / tempos.leaderBPM - 1 - start) * share
+        followTempo()
+    }
+
     private func fitTempoRange(_ deck: DeckID, to tempo: Double) {
         decks[deck]!.tempoRange = Self.tempoRanges.first { abs(tempo) <= $0 } ?? Self.tempoRanges.last!
     }

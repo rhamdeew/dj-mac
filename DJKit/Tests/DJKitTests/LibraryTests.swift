@@ -496,6 +496,29 @@ struct LibraryTests {
         #expect(abs(found.firstBeat - 1.3) < 0.01, "found \(found)")
     }
 
+    /// Accents three half beats apart, as in much dance music, must not win over the beat itself.
+    @Test(arguments: [79.8, 90.15, 145.3, 160.3]) func syncopationDoesNotMisleadTheTempo(bpm: Double) throws {
+        var envelope = [Float](repeating: 0, count: 18_000)
+        func hit(_ beat: Double, _ level: Float) {
+            let at = beat * 6000 / bpm, index = Int(at)
+            guard index + 1 < envelope.count else { return }
+            envelope[index] += level * Float(1 - at + Double(index))
+            envelope[index + 1] += level * Float(at - Double(index))
+        }
+        for beat in 0..<Int(180 * bpm / 60) { hit(Double(beat), 0.6) }
+        for bar in 0..<Int(180 * bpm / 240) { for beat in [0, 1.5, 3] { hit(Double(bar) * 4 + beat, 1.5) } }
+        let found = try #require(BPMDetector.tempo(envelope: envelope, rate: 100))
+        let octave = log2(found / bpm)
+        #expect(abs(octave - octave.rounded()) < 0.001, "found \(found)")
+    }
+
+    @Test func roundedTagsAreCorrectedWithinReason() throws {
+        var envelope = [Float](repeating: 0, count: 18_000)
+        for beat in 0..<400 { envelope[Int((Double(beat) * 6000 / 135.25).rounded())] = 1 }
+        #expect(abs(BPMDetector.corrected(tag: 135, envelope: envelope, rate: 100) - 135.25) < 0.02)
+        #expect(abs(BPMDetector.corrected(tag: 120, envelope: envelope, rate: 100) - 120) < 1.1) // never far from the tag
+    }
+
     @Test func silenceHasNoBPM() {
         #expect(BPMDetector.tempo(envelope: Array(repeating: 0, count: 5000), rate: 100) == nil)
         #expect(BPMDetector.tempo(envelope: [], rate: 100) == nil)

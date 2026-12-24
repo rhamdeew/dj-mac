@@ -89,7 +89,7 @@ Claude Code picks up `.mcp.json` and the `dj-mix` skill from this folder.
 
 Touch any deck or mixer control to take over. Press **Let Agent Mix** to hand the mix back.
 
-Transition styles are `auto`, `bass_swap`, `filter`, `loop_roll`, `blend`, `echo` and `cut`.
+Transition styles are `auto`, `bass_swap`, `filter`, `loop_roll`, `tempo_ride`, `blend`, `echo` and `cut`.
 
 ## Library and set planning
 

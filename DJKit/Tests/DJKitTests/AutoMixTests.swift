@@ -203,27 +203,29 @@ struct AutoMixTests {
     }
 
     @Test func movesAreContinuousExceptForTheDrop() {
-        for style in [MixStyle.blend, .bassSwap, .filter] {
+        for style in [MixStyle.blend, .bassSwap, .filter, .tempoRide] {
             var last = style.moves(at: 0, of: 32)
             #expect(last.fader == 0 && last.new.low == -1 && last.old == .init())
             for beat in stride(from: 0.1, to: 32, by: 0.1) {
                 let moves = style.moves(at: beat, of: 32)
                 #expect(abs(moves.fader - last.fader) < 0.02)
-                if style == .bassSwap {
-                    // Compare gain, since the low knob is logarithmic.
-                    for (a, b) in [(moves.old.low, last.old.low), (moves.new.low, last.new.low)] {
-                        #expect(abs(pow(10, 2 * a) - pow(10, 2 * b)) < 0.32)
-                    }
-                } else {
-                    #expect(abs(moves.old.low - last.old.low) < 0.11)
+                // Compare gain, since the low knob is logarithmic.
+                for (a, b) in [(moves.old.low, last.old.low), (moves.new.low, last.new.low)] {
+                    #expect(abs(pow(10, 2 * a) - pow(10, 2 * b)) < 0.32)
                 }
-                #expect(abs(moves.old.filter - last.old.filter) < 0.02 && abs(moves.new.mid - last.new.mid) < 0.02)
+                #expect(abs(moves.old.filter - last.old.filter) < 0.02 && abs(moves.new.mid - last.new.mid) < 0.021)
                 last = moves
             }
             #expect(last.fader > 0.99 && last.new == .init())
             // Only the new bassline remains at the handover.
             let drop = style.moves(at: 32 * style.handover, of: 32)
-            #expect(drop.new.low == 0 && (drop.old.low == -1 || drop.old.filter > 0.7))
+            #expect(drop.new.low == 0 && drop.old.low == -1)
+            // Someone always carries the bass.
+            for beat in stride(from: 0.0, to: 32, by: 0.1) {
+                let moves = style.moves(at: beat, of: 32)
+                #expect(max(moves.old.low, moves.new.low) > -0.12)
+                #expect(moves.old.filter == 0 || moves.new.low == 0)
+            }
         }
     }
 
@@ -243,6 +245,47 @@ struct AutoMixTests {
         #expect(loops == [4, 2, 1, 0.5])
         #expect(entry > 7.8 && entry < 8) // sixteen beats, switched just in time for the seventeenth
         #expect(dj.crossfader == 1)
+    }
+
+    @Test(arguments: [(MixStyle.tempoRide, 120.0, 140.0), (.tempoRide, 140, 118), (.loopRoll, 120, 128)])
+    func takesOverAtTheNewTempoOnAPhrase(style: MixStyle, from: Double, to: Double) async throws {
+        let first = try await track(bpm: from), second = try await track(bpm: to, firstBeat: 0.3)
+        try mixer.add(MixStep(trackID: first))
+        try mixer.add(MixStep(trackID: second, style: style, beats: 16, startAt: 4))
+        try await run(upTo: 10) { mixer.isInTransition }
+        #expect(abs(dj.currentBPM(.b)! - from) < 0.5)
+        let handover = 16 * style.handover
+        var landing: Double?, bpm = 0.0, worst = 0.0, apart = 0.0
+        try await run(upTo: 15) {
+            guard let progress = mixer.progress else { return true }
+            let now = dj.currentBPM(.a)!
+            if bpm > 0 { worst = max(worst, abs(now - bpm)) }
+            bpm = now
+            if style == .tempoRide {
+                #expect(dj.deck(.a).loop == nil && dj.deck(.a).isPlaying)
+                if progress.beat > 1, let error = dj.beatError(
+                    .b, position: dj.position(.b), otherPosition: dj.position(.a)) { apart = max(apart, abs(error)) }
+            }
+            if progress.beat < handover - 0.3 { landing = dj.position(.b) + (handover - progress.beat) * 60 / to }
+            return false
+        }
+        #expect(abs(bpm - to) < 0.05 && abs(dj.currentBPM(.b)! - to) < 0.05)
+        #expect(worst < 0.5) // glides
+        #expect(apart < 0.012)
+        let beat = (try #require(landing) - 0.3) * to / 60
+        #expect(abs(beat - (beat / 16).rounded() * 16) < 0.2) // read up to one 50 ms tick late
+        #expect(dj.crossfader == 1 && dj.deck(.b).eq.values.allSatisfy { $0 == 0 })
+        try await run(upTo: 2)
+        #expect(abs(dj.currentBPM(.b)! - to) < 0.001)
+    }
+
+    @Test(arguments: [135.0, 145]) // within and beyond what a blend allows
+    func autoRidesModerateTempoJumps(next: Double) async throws {
+        for bpm in [119.4, next] { try mixer.add(MixStep(trackID: try await track(bpm: bpm), beats: 8, playSeconds: 15)) }
+        try await run(upTo: 5) { mixer.queue.count == 1 && mixer.nextStart != nil }
+        #expect(mixer.nextStyle == .tempoRide)
+        let far = try await track(bpm: 200)
+        #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: far, style: .tempoRide)) }
     }
 
     @Test func echoStartsTheNextTrackOnTheOldBeat() async throws {
@@ -277,7 +320,8 @@ struct AutoMixTests {
             controller.refresh()
             await controller.waitForLoad(.b)
             controller.refresh()
-            #expect(auto.nextStyle == (style == .auto ? .echo : .bassSwap))
+            #expect(auto.nextStyle == .bassSwap)
+            #expect(auto.nextBeats == (style == .auto ? 16 : 32))
             try auto.clearQueue()
         }
     }

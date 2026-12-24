@@ -58,6 +58,8 @@ public final class AutoMixer {
         let from: DeckID
         /// Beats of the old track per second of the new one.
         let beatRate: Double
+        /// Tempo of the old deck when the transition started.
+        let oldTempo: Double
         /// The user's loop length on the old deck.
         let loopBeats: Double
         /// Echo starts the new track at the end. Until then the old one keeps the time.
@@ -88,6 +90,7 @@ public final class AutoMixer {
     public var nextStart: Double? { plan?.start }
     /// How the next transition will be done, once planned.
     public var nextStyle: MixStyle? { plan?.style ?? queue.first?.style }
+    var nextBeats: Double? { plan?.beats }
     /// Counts finished transitions and lost steps, so agents can wait for news.
     public private(set) var changes = 0
     public private(set) var lastProblem: String?
@@ -131,8 +134,8 @@ public final class AutoMixer {
     @ObservationIgnored private var accent: (deck: DeckID, kind: Accent, savedAmount: Double, depth: Double)?
     @ObservationIgnored private var nextAccent = 0
 
-    /// Larger speed changes than this sound wrong in a long blend.
-    private static let widestStretch = 0.12
+    /// Up to this speed change `auto` keeps both tracks together. Beyond it, one of them would sound off for too long.
+    private static let comfortableStretch = 0.08
     private static let beatsPerBar = 4.0
     /// Act this many seconds early, since ticks are 50 ms apart and a late start would clip the kick.
     private static let lead = 0.05
@@ -206,7 +209,7 @@ public final class AutoMixer {
         }
         if let entry = step.entryAt, entry >= track.duration { throw Problem("entry_at is past the end of the track.") }
         let before = queue.last.flatMap { dj.library.track($0.trackID) } ?? audibleDeck.flatMap(dj.track(on:))
-        if step.style.matchesBeats, let before { try requireMatch(before, track) }
+        if step.style.matchesBeats, let before { try requireMatch(before, track, for: step.style) }
         var step = step
         step.id = nextID
         nextID += 1
@@ -255,12 +258,13 @@ public final class AutoMixer {
         }
     }
 
-    private func requireMatch(_ a: Track, _ b: Track) throws {
+    private func requireMatch(_ a: Track, _ b: Track, for style: MixStyle) throws {
         guard let stretch = stretch(a, b) else { throw Problem("BPM is unknown for one of the tracks. Use auto, echo or cut.") }
-        guard stretch <= Self.widestStretch else {
+        guard stretch <= style.widestStretch else {
+            let ride = stretch <= MixStyle.tempoRide.widestStretch ? "tempo_ride, " : ""
             throw Problem("""
-            \(Int(a.bpm!.rounded())) and \(Int(b.bpm!.rounded())) BPM are too far apart to blend \
-            (\(Int((stretch * 100).rounded()))%, limit 12%). Use auto, echo or cut, or pick a closer track.
+            \(Int(a.bpm!.rounded())) and \(Int(b.bpm!.rounded())) BPM are too far apart for \(style.rawValue) \
+            (\(Int((stretch * 100).rounded()))%, limit \(Int(style.widestStretch * 100))%). Use auto, \(ride)echo or cut, or pick a closer track.
             """)
         }
     }
@@ -459,9 +463,11 @@ public final class AutoMixer {
         let new = old.other
         var style = step.style
         if style == .auto { style = pickStyle(from: old) }
+        // Two melodies in distant keys should not overlap for long.
+        let usual = step.style == .auto && style != .tempoRide && keysClash(on: old) ? 16 : style.usualBeats
         // The grid may have changed since the track was queued.
         if style.matchesBeats, !dj.canSync(new) { style = .echo }
-        let beats = style == .cut ? 0 : Double(step.beats ?? style.usualBeats)
+        let beats = style == .cut ? 0 : Double(step.beats ?? usual)
         let period = 60 / (dj.trackBPM(old) ?? 120)
         let before = style.handover * beats * period
 
@@ -480,22 +486,26 @@ public final class AutoMixer {
         let map = songMap(new)
         // Echo and cut start the new track at the handover, the others let it run up to it.
         let runUp = style.matchesBeats ? style.handover * beats / beatRate(new, from: old) : 0
-        let entry = step.entryAt.map { style.matchesBeats ? snap($0, on: new) : $0 } ?? max(map.peak - runUp, map.firstBar)
+        var entry = step.entryAt.map { style.matchesBeats ? snap($0, on: new) : $0 } ?? max(map.peak - runUp, map.firstBar)
+        if step.entryAt == nil, [.loopRoll, .tempoRide].contains(style), map.peak - runUp < map.firstBar {
+            // The drop comes too early for a long way in: land on the next four-bar block instead.
+            let block = 16 * 60 / (dj.trackBPM(new) ?? 120)
+            entry = map.phraseStart + ((map.firstBar + runUp - map.phraseStart) / block - 0.001).rounded(.up) * block - runUp
+        }
         return Plan(style: style, beats: beats, start: start, entry: entry, landing: entry + runUp, phraseStart: map.phraseStart)
     }
 
+    /// Keeps the beat going whenever the tempos allow it. Tricks that interrupt it are left to whoever plans the set.
     private func pickStyle(from old: DeckID) -> MixStyle {
-        guard let stretch = stretch(dj.track(on: old), dj.track(on: old.other)), stretch <= Self.widestStretch else {
-            return lastStyle == .echo ? .cut : .echo
-        }
-        // Avoid sustained melodic overlap when both estimates point to distant keys.
-        if let a = dj.track(on: old)?.key, let b = dj.track(on: old.other)?.key, !a.matches(b) {
-            return lastStyle == .echo ? .cut : .echo
-        }
-        let order: [MixStyle] = [.bassSwap, .filter, .loopRoll]
-        let next = lastStyle.flatMap(order.firstIndex).map { order[($0 + 1) % order.count] } ?? .bassSwap
-        // A loop roll builds up to a drop, so it needs one.
-        return next == .loopRoll && songMap(old.other).drops.isEmpty ? .bassSwap : next
+        guard let stretch = stretch(dj.track(on: old), dj.track(on: old.other)),
+              stretch <= MixStyle.tempoRide.widestStretch else { return .echo }
+        if stretch > Self.comfortableStretch { return .tempoRide }
+        return lastStyle == .bassSwap ? .filter : .bassSwap
+    }
+
+    private func keysClash(on old: DeckID) -> Bool {
+        guard let a = dj.track(on: old)?.key, let b = dj.track(on: old.other)?.key else { return false }
+        return !a.matches(b)
     }
 
     private func songMap(_ deck: DeckID) -> SongMap {
@@ -528,7 +538,7 @@ public final class AutoMixer {
             dj.perform(.setTempo(new, 0))
         }
         let transition = Transition(
-            step: step, plan: plan, from: old, beatRate: rate, loopBeats: dj.deck(old).loopBeats,
+            step: step, plan: plan, from: old, beatRate: rate, oldTempo: dj.deck(old).tempo, loopBeats: dj.deck(old).loopBeats,
             isNewRunning: plan.style.matchesBeats)
         apply(transition, at: 0)
         if transition.isNewRunning { dj.perform(.play(new)) }
@@ -578,6 +588,7 @@ public final class AutoMixer {
             if dj.deck(deck).filter != channel.filter { dj.perform(.setFilter(deck, channel.filter)) }
         }
         guard beat < beats else { return restoreVocals() }
+        if let share = style.tempoShare(at: beat, of: beats) { dj.rideTempo(old, from: transition.oldTempo, share: share) }
         if style.matchesBeats && dj.stemsEnabled { mixVocals(transition, beat: beat) }
         if let loop = style.loop(at: beat, of: beats) {
             if dj.deck(old).loopBeats != loop { dj.perform(.setLoopBeats(old, loop)) }

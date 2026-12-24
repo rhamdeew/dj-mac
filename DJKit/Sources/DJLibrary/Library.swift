@@ -200,7 +200,7 @@ public final class Library {
     public func waitForAnalysis() async { await analysis?.value }
 
     private func analyzeQueue() async {
-        let jobs = analysisQueue.compactMap { id in track(id).map { (id: id, url: $0.url, bpm: $0.bpm) } }
+        let jobs = analysisQueue.compactMap { id in track(id).map { (id: id, url: $0.url, bpm: $0.bpm, isTag: $0.bpmSource == .tag) } }
         analyzing.done += analysisQueue.count - jobs.count // removed meanwhile
         analysisQueue.removeAll()
         activeAnalysis = Set(jobs.map(\.id))
@@ -226,7 +226,7 @@ public final class Library {
         }
 
         await Self.forEachConcurrent(jobs, limit: limit) { job in
-            let analysis = try? BPMDetector.analyze(url: job.url, knownBPM: job.bpm)
+            let analysis = try? BPMDetector.analyze(url: job.url, knownBPM: job.bpm, isTag: job.isTag)
             return (id: job.id, analysis: analysis, genre: await TrackTags.read(job.url).genre)
         } handle: { result in
             self.analyzing.done += 1
@@ -245,6 +245,8 @@ public final class Library {
                 if track.bpm == nil {
                     track.bpm = grid.bpm
                     track.bpmSource = .detected
+                } else if track.bpmSource == .tag {
+                    track.bpm = grid.bpm
                 }
                 if track.firstBeat == nil { track.firstBeat = grid.firstBeat }
             }

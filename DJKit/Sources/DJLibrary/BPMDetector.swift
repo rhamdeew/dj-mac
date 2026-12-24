@@ -44,8 +44,12 @@ public enum BPMDetector {
         try analyze(url: url, knownBPM: knownBPM).grid
     }
 
-    static func analyze(url: URL, knownBPM: Double?) throws -> (grid: BeatGrid?, key: MusicalKey?, energy: Int?) {
+    /// - Parameter isTag: the known tempo comes from the file and may be rounded.
+    static func analyze(
+        url: URL, knownBPM: Double?, isTag: Bool = false
+    ) throws -> (grid: BeatGrid?, key: MusicalKey?, energy: Int?) {
         let onsets = try onsets(url: url)
+        let knownBPM = isTag ? knownBPM.map { corrected(tag: $0, envelope: onsets.full, rate: onsets.rate) } : knownBPM
         guard let bpm = knownBPM ?? tempo(envelope: onsets.full, rate: onsets.rate),
               let firstBeat = firstBeat(onsets, bpm: bpm) else { return (nil, onsets.key, energy(onsets, bpm: knownBPM)) }
         return (BeatGrid(bpm: bpm, firstBeat: firstBeat), onsets.key, energy(onsets, bpm: bpm))
@@ -167,6 +171,7 @@ public enum BPMDetector {
         guard correlation[0] > 1e-6 else { return nil }
 
         var best = (bpm: 0.0, score: 0.0)
+        var repeats: [(bpm: Double, score: Double)] = []
         for bpm in stride(from: searchRange.lowerBound, through: searchRange.upperBound, by: 0.1) {
             let period = 60 / bpm * rate
             var score = 0.0
@@ -176,13 +181,64 @@ public enum BPMDetector {
                 let t = lag - Double(index)
                 score += correlation[index] * (1 - t) + correlation[index + 1] * t
             }
-            // Half and double tempo score alike; prefer the usual DJ range around 115.
-            let octaves = log2(bpm / 115)
-            score *= exp(-2 * octaves * octaves)
+            repeats.append((bpm, score))
+            score *= preference(bpm)
             if score > best.score { best = (bpm, score) }
         }
         guard best.score / Double(beats) > correlation[0] * 0.03 else { return nil }
-        return snap(refine(best.bpm, onsets: onsets, rate: rate))
+        // Syncopated music also repeats every three half beats, so a tempo 3:2 or 4:3 off can score best above.
+        // Only the true one keeps its pulse in step through the whole track.
+        func candidate(_ ratio: Double) -> (bpm: Double, strength: Double)? {
+            let near = repeats.filter { abs($0.bpm / (best.bpm * ratio) - 1) < 0.03 }
+            guard let peak = near.max(by: { $0.score < $1.score }) else { return nil }
+            let bpm = refine(peak.bpm, onsets: onsets, rate: rate)
+            return (bpm, pulse(bpm, onsets: onsets, rate: rate))
+        }
+        guard let first = candidate(1) else { return nil }
+        let others = [2.0 / 3, 3.0 / 4, 4.0 / 3, 3.0 / 2].compactMap(candidate).filter { $0.strength > 2 * first.strength }
+        let chosen = others.max { $0.strength * preference($0.bpm) < $1.strength * preference($1.bpm) } ?? first
+        return snap(steady(chosen.bpm, onsets: onsets, rate: rate))
+    }
+
+    /// Half and double tempo score alike; prefer the usual DJ range around 115.
+    private static func preference(_ bpm: Double) -> Double {
+        let octaves = log2(bpm / 115)
+        return exp(-2 * octaves * octaves)
+    }
+
+    /// Tags are often rounded. Being 0.25 BPM off moves the beats by a quarter beat within a minute.
+    static func corrected(tag: Double, envelope: [Float], rate: Double) -> Double {
+        let onsets = flatten(envelope, radius: Int(rate / 2))
+        guard !onsets.isEmpty else { return tag }
+        let bpm = snap(steady(refine(tag, onsets: onsets, rate: rate), onsets: onsets, rate: rate))
+        return pulse(bpm, onsets: onsets, rate: rate) > 1.5 * pulse(tag, onsets: onsets, rate: rate) ? bpm : tag
+    }
+
+    /// An edit in the middle of a track shifts all later beats and bends the best fit over the whole track.
+    /// So compare the beat positions of neighbouring parts and go by the median.
+    private static func steady(_ bpm: Double, onsets: [Float], rate: Double) -> Double {
+        let length = Int(15 * rate)
+        guard onsets.count >= 4 * length else { return bpm }
+        // Eighth notes, as the off-beat is often as strong as the beat.
+        let step = 2 * .pi * bpm / 30 / rate
+        let phases = stride(from: 0, through: onsets.count - length, by: length).map { start in
+            var re = 0.0, im = 0.0
+            for i in start..<(start + length) {
+                re += Double(onsets[i]) * cos(step * Double(i))
+                im -= Double(onsets[i]) * sin(step * Double(i))
+            }
+            return atan2(im, re)
+        }
+        // Falling phase means later beats, so a slower track.
+        let drifts = zip(phases.dropFirst(), phases).map { remainder($0 - $1, 2 * .pi) }.sorted()
+        let drift = drifts[drifts.count / 2]
+        let corrected = bpm + drift / (2 * .pi) / 15 * 30
+        return abs(corrected - bpm) < 0.15 ? corrected : bpm
+    }
+
+    /// How steadily the track pulses at a tempo.
+    private static func pulse(_ bpm: Double, onsets: [Float], rate: Double) -> Double {
+        [1.0, 2, 4].reduce(0) { $0 + magnitude(onsets, cyclesPerSample: bpm / 60 * $1 / rate) }
     }
 
     /// Subtracts the local average and keeps the peaks, then removes the mean.
@@ -205,9 +261,7 @@ public enum BPMDetector {
             var best = (bpm: center, strength: 0.0)
             for index in -count...count {
                 let candidate = center + Double(index) * step
-                let strength = [1.0, 2, 4].reduce(0) { total, harmonic in
-                    total + magnitude(onsets, cyclesPerSample: candidate / 60 * harmonic / rate)
-                }
+                let strength = pulse(candidate, onsets: onsets, rate: rate)
                 if strength > best.strength { best = (candidate, strength) }
             }
             return best.bpm
@@ -231,7 +285,7 @@ public enum BPMDetector {
 
     /// Produced music nearly always has a whole-number tempo.
     private static func snap(_ bpm: Double) -> Double {
-        abs(bpm - bpm.rounded()) <= 0.05 ? bpm.rounded() : (bpm * 1000).rounded() / 1000
+        abs(bpm - bpm.rounded()) <= 0.02 ? bpm.rounded() : (bpm * 1000).rounded() / 1000
     }
 
     // MARK: Beat position
@@ -254,11 +308,18 @@ public enum BPMDetector {
         guard !full.isEmpty else { return nil }
 
         // Coarse: the kick marks the beat. Off-beat hi-hats are often louder overall, so bass counts most.
-        let lowProfile = fold(low, period: period * onsets.rate, bins: 64)
-        let fullProfile = fold(full, period: period * onsets.rate, bins: 64)
+        let count = 64
+        let lowProfile = smoothFold(low, period: period * onsets.rate, bins: count)
+        let fullProfile = smoothFold(full, period: period * onsets.rate, bins: count)
         let lowScale = max(lowProfile.max()!, 1e-9), fullScale = max(fullProfile.max()!, 1e-9)
         let scores = zip(lowProfile, fullProfile).map { $0 / lowScale + 0.3 * $1 / fullScale }
-        let coarse = (Double(scores.indices.max { scores[$0] < scores[$1] }!) + 0.5) / 64 * period + onsets.delay
+        let kick = scores.indices.max { scores[$0] < scores[$1] }!
+        // The bass swells up to 50 ms after the attack that is heard as the beat.
+        let reach = Int(0.055 / period * Double(count))
+        let attack = (kick - reach...kick + reach / 2).max {
+            fullProfile[($0 + count) % count] < fullProfile[($1 + count) % count]
+        }!
+        let coarse = Double(attack) / Double(count) * period + onsets.delay
 
         // Fine: the steepest rise in loudness close to that point.
         let rate = onsets.rate * Double(loudnessPerFrame)
@@ -267,11 +328,28 @@ public enum BPMDetector {
         let profile = fold(rises, period: period * rate, bins: bins)
         func smooth(_ bin: Int) -> Double { (-1...1).reduce(0) { $0 + profile[(bin + $1 + bins) % bins] } }
         let center = Int(coarse / period * Double(bins))
-        let window = Int(0.03 * rate)
+        let window = Int(0.012 * rate)
         let best = (center - window...center + window)
             .map { ($0 % bins + bins) % bins }
             .max { smooth($0) < smooth($1) }!
         return ((Double(best) + 1) / Double(bins) * period).truncatingRemainder(dividingBy: period)
+    }
+
+    /// Like `fold`, for profiles about as fine as the signal itself. There, whole bins would catch a few values each
+    /// and noise would win, so every value counts for the bins within one sample of it.
+    private static func smoothFold(_ x: [Float], period: Double, bins: Int) -> [Double] {
+        var sums = [Double](repeating: 0, count: bins), weights = sums
+        let width = max(Double(bins) / period, 1)
+        for (index, value) in x.enumerated() {
+            let beats = Double(index) / period
+            let at = (beats - beats.rounded(.down)) * Double(bins)
+            for bin in Int((at - width).rounded(.up))...Int(at + width) {
+                let weight = 1 - abs(Double(bin) - at) / width
+                sums[(bin + bins) % bins] += Double(value) * weight
+                weights[(bin + bins) % bins] += weight
+            }
+        }
+        return zip(sums, weights).map { $1 > 0 ? $0 / $1 : 0 }
     }
 
     /// Averages the signal over all beats, giving its typical shape within one beat.
