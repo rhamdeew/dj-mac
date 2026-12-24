@@ -1,8 +1,8 @@
 # DJ Mac
 
-[![Build](https://github.com/rhamdeew/dj-mac/actions/workflows/build.yml/badge.svg)](https://github.com/rhamdeew/dj-mac/actions/workflows/build.yml)
-
 A two-deck DJ app for macOS, written in Swift. Mix by hand, with a Numark DJ2GO2 controller, or let an AI agent plan the set while the app performs the transitions on the beat.
+
+![DJ Mac with two tracks playing, the mixer between the decks and the library below](docs/screenshot.png)
 
 ## Features
 
@@ -173,7 +173,7 @@ To make a DMG with the agent helper and skill inside, run `scripts/make-dmg.sh`.
 
 ### Releases
 
-GitHub Actions tests every push to `main` and every pull request, and attaches a DMG to the run. Pushing a version tag creates a release right away and adds the DMG once the tests pass:
+GitHub Actions runs only for version tags. Pushing one creates a release right away and adds the DMG once the tests pass:
 
 ```sh
 git tag v0.1
