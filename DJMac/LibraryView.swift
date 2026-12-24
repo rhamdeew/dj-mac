@@ -112,6 +112,11 @@ struct LibraryView: View {
                     .foregroundStyle(track.bpm == nil ? .secondary : .primary)
             }
             .width(60)
+            TableColumn("Key", value: \.sortKey) { track in
+                Text(track.key.map { "\($0.wheel)  \($0.name)" } ?? "–")
+                    .help("Estimated Camelot code and musical key")
+            }
+            .width(82)
             TableColumn("Time", value: \.duration) { track in
                 Text(Duration.seconds(track.duration), format: .time(pattern: .minuteSecond)).monospacedDigit()
             }

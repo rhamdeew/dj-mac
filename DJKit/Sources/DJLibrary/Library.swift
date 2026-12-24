@@ -135,7 +135,7 @@ public final class Library {
         analyzeMissing()
     }
 
-    /// Finds BPM and beat positions in the background for every track not analyzed yet.
+    /// Finds musical keys, BPM and beat positions in the background for every track not analyzed yet.
     public func analyzeMissing() {
         let queued = Set(analysisQueue)
         let missing = tracks.filter { !$0.isAnalyzed && !queued.contains($0.id) }.map(\.id)
@@ -160,7 +160,17 @@ public final class Library {
         let limit = max(ProcessInfo.processInfo.activeProcessorCount / 3, 1)
 
         func flush() {
-            save(results)
+            // A manual edit can also land while a completed analysis waits in this batch.
+            save(results.compactMap { result in
+                guard let current = track(result.id) else { return nil }
+                var merged = result
+                if current.bpmSource == .manual {
+                    merged.bpm = current.bpm
+                    merged.bpmSource = .manual
+                }
+                merged.firstBeat = current.firstBeat ?? result.firstBeat
+                return merged
+            })
             let finished = Set(results.map(\.id))
             analysisQueue.removeAll { finished.contains($0) }
             results = []
@@ -168,13 +178,14 @@ public final class Library {
         }
 
         await Self.forEachConcurrent(jobs, limit: limit) { job in
-            (id: job.id, grid: try? BPMDetector.detect(url: job.url, knownBPM: job.bpm))
+            (id: job.id, analysis: try? BPMDetector.analyze(url: job.url, knownBPM: job.bpm))
         } handle: { result in
             self.analyzing.done += 1
             guard var track = self.track(result.id) else { return }
             track.isAnalyzed = true
             // Keep values the user set while this was running.
-            if let grid = result.grid {
+            track.key = result.analysis?.key
+            if let grid = result.analysis?.grid {
                 if track.bpm == nil {
                     track.bpm = grid.bpm
                     track.bpmSource = .detected

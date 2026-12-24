@@ -26,6 +26,7 @@ public enum BPMDetector {
     struct Onsets {
         /// Spectral change over all frequencies, and below about 170 Hz.
         var full: [Float] = []
+        var key: MusicalKey?
         var low: [Float] = []
         /// Loudness, at `loudnessPerFrame` times the rate.
         var loudness: [Float] = []
@@ -40,10 +41,14 @@ public enum BPMDetector {
     /// Slow: call off the main thread. Returns nil if no beat is found.
     /// - Parameter knownBPM: skips tempo detection and only locates the beats.
     public static func detect(url: URL, knownBPM: Double? = nil) throws -> BeatGrid? {
+        try analyze(url: url, knownBPM: knownBPM).grid
+    }
+
+    static func analyze(url: URL, knownBPM: Double?) throws -> (grid: BeatGrid?, key: MusicalKey?) {
         let onsets = try onsets(url: url)
         guard let bpm = knownBPM ?? tempo(envelope: onsets.full, rate: onsets.rate),
-              let firstBeat = firstBeat(onsets, bpm: bpm) else { return nil }
-        return BeatGrid(bpm: bpm, firstBeat: firstBeat)
+              let firstBeat = firstBeat(onsets, bpm: bpm) else { return (nil, onsets.key) }
+        return (BeatGrid(bpm: bpm, firstBeat: firstBeat), onsets.key)
     }
 
     // MARK: Onsets
@@ -69,6 +74,7 @@ public enum BPMDetector {
         var spectrum = [Float](repeating: 0, count: half)
         var previous = [Float](repeating: 0, count: half)
         var pending: [Float] = []
+        let keys = KeyDetector()
 
         while file.framePosition < file.length {
             try Task.checkCancellation()
@@ -79,6 +85,7 @@ public enum BPMDetector {
             if format.channelCount > 1 {
                 vDSP.add(mono, UnsafeBufferPointer(start: data[1], count: count), result: &mono)
             }
+            keys?.add(mono, rate: format.sampleRate)
             pending += mono
 
             var start = 0
@@ -115,6 +122,7 @@ public enum BPMDetector {
             }
             pending.removeFirst(start)
         }
+        result.key = keys?.key
         return result
     }
 

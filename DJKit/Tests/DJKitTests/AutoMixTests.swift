@@ -204,6 +204,31 @@ struct AutoMixTests {
         #expect(dj.deck(.b).tempo == 0)
     }
 
+    @Test func distantKeysShortenOverlapOnlyInAuto() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).sqlite").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let store = try LibraryStore(path: path)
+        var a = try #require(library.track(try await track(bpm: 120)))
+        var b = try #require(library.track(try await track(bpm: 120)))
+        a.key = MusicalKey(rawValue: 0)
+        b.key = MusicalKey(rawValue: 6)
+        let saved = try store.insert([a, b])
+        let controller = DJController(engine: engine, library: try Library(path: path))
+        let auto = controller.autoMixer
+        try auto.add(MixStep(trackID: saved[0].id))
+        controller.refresh()
+        await controller.waitForLoad(.a)
+        controller.refresh()
+        for style in [MixStyle.auto, .bassSwap] {
+            try auto.add(MixStep(trackID: saved[1].id, style: style))
+            controller.refresh()
+            await controller.waitForLoad(.b)
+            controller.refresh()
+            #expect(auto.nextStyle == (style == .auto ? .echo : .bassSwap))
+            try auto.clearQueue()
+        }
+    }
+
     @Test func autoVariesStylesAndPlaysForTheWantedTime() async throws {
         var ids: [Track.ID] = []
         for bpm in [120.0, 122, 124, 90] { ids.append(try await track(bpm: bpm)) }

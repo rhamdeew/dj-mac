@@ -418,6 +418,10 @@ public final class AutoMixer {
         guard let stretch = stretch(dj.track(on: old), dj.track(on: old.other)), stretch <= Self.widestStretch else {
             return lastStyle == .echo ? .cut : .echo
         }
+        // Avoid sustained melodic overlap when both estimates point to distant keys.
+        if let a = dj.track(on: old)?.key, let b = dj.track(on: old.other)?.key, !a.matches(b) {
+            return lastStyle == .echo ? .cut : .echo
+        }
         let order: [MixStyle] = [.bassSwap, .filter, .loopRoll]
         let next = lastStyle.flatMap(order.firstIndex).map { order[($0 + 1) % order.count] } ?? .bassSwap
         // A loop roll builds up to a drop, so it needs one.

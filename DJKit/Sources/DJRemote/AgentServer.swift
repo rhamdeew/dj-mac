@@ -81,7 +81,11 @@ public final class AgentServer {
     private struct TrackInfo: Encodable {
         let track_id: Int64, title: String, artist: String, bpm: Double?, seconds: Double
 
+        let key: String?, camelot: String?
+
         init(_ track: Track) {
+            key = track.key?.name
+            camelot = track.key?.wheel
             (track_id, title, artist) = (track.id, track.title, track.artist)
             (bpm, seconds) = (track.bpm.map(rounded), rounded(track.duration))
         }

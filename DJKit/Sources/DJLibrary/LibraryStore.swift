@@ -35,7 +35,8 @@ final class LibraryStore {
                 bpm REAL,
                 bpm_source TEXT,
                 analyzed INTEGER NOT NULL DEFAULT 0,
-                first_beat REAL
+                first_beat REAL,
+                musical_key INTEGER
             )
             """)
         try run("""
@@ -55,6 +56,12 @@ final class LibraryStore {
                 try run("UPDATE tracks SET analyzed = 0")
             }
         }
+        if !columns.contains("musical_key") {
+            try transaction {
+                try run("ALTER TABLE tracks ADD COLUMN musical_key INTEGER")
+                try run("UPDATE tracks SET analyzed = 0")
+            }
+        }
     }
 
     deinit { sqlite3_close(db) }
@@ -65,7 +72,7 @@ final class LibraryStore {
             cues[sqlite3_column_int64(row, 0), default: [:]][Int(sqlite3_column_int64(row, 1))] = sqlite3_column_double(row, 2)
         }
         var tracks: [Track] = []
-        try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat FROM tracks") { row in
+        try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key FROM tracks") { row in
             func text(_ column: Int32) -> String { sqlite3_column_text(row, column).map { String(cString: $0) } ?? "" }
             var track = Track(
                 id: sqlite3_column_int64(row, 0), url: URL(filePath: text(1)),
@@ -74,6 +81,9 @@ final class LibraryStore {
                 bpmSource: BPMSource(rawValue: text(7)),
                 firstBeat: sqlite3_column_type(row, 9) == SQLITE_NULL ? nil : sqlite3_column_double(row, 9),
                 isAnalyzed: sqlite3_column_int(row, 8) != 0)
+            if sqlite3_column_type(row, 10) != SQLITE_NULL {
+                track.key = MusicalKey(rawValue: Int(sqlite3_column_int(row, 10)))
+            }
             track.hotCues = cues[track.id] ?? [:]
             tracks.append(track)
         }
@@ -86,11 +96,11 @@ final class LibraryStore {
             try tracks.map { track in
                 try run(
                     """
-                    INSERT INTO tracks (path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO tracks (path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [.text(track.url.path), .text(track.title), .text(track.artist), .text(track.album),
-                     .double(track.duration)] + Self.bpmValues(track))
+                     .double(track.duration)] + Self.analysisValues(track))
                 var saved = track
                 saved.id = sqlite3_last_insert_rowid(db)
                 return saved
@@ -101,8 +111,8 @@ final class LibraryStore {
     func updateAnalysis(_ tracks: [Track]) throws {
         try transaction {
             for track in tracks {
-                try run("UPDATE tracks SET bpm = ?, bpm_source = ?, analyzed = ?, first_beat = ? WHERE id = ?",
-                        Self.bpmValues(track) + [.int(track.id)])
+                try run("UPDATE tracks SET bpm = ?, bpm_source = ?, analyzed = ?, first_beat = ?, musical_key = ? WHERE id = ?",
+                        Self.analysisValues(track) + [.int(track.id)])
             }
         }
     }
@@ -126,9 +136,10 @@ final class LibraryStore {
         }
     }
 
-    private static func bpmValues(_ track: Track) -> [Value] {
+    private static func analysisValues(_ track: Track) -> [Value] {
         [track.bpm.map(Value.double) ?? .null, track.bpmSource.map { .text($0.rawValue) } ?? .null,
-         .int(track.isAnalyzed ? 1 : 0), track.firstBeat.map(Value.double) ?? .null]
+         .int(track.isAnalyzed ? 1 : 0), track.firstBeat.map(Value.double) ?? .null,
+         track.key.map { .int(Int64($0.rawValue)) } ?? .null]
     }
 
     private var lastError: StoreError { StoreError(message: String(cString: sqlite3_errmsg(db))) }

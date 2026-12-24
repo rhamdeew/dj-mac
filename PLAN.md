@@ -33,7 +33,9 @@ Later: streaming services, Serato/djay import, more than two decks.
 ## Phase 2
 
 1. [x] Match loud passages during automix using stereo RMS and the deck volume faders.
-2. [ ] Detect keys, display them in the library and help the agent plan harmonic mixes.
+2. [x] Detect keys, display them in the library and help the agent plan harmonic mixes.
+   - Existing tracks are analyzed in the background on launch. Uncertain keys stay blank.
+   - Prefer compatible Camelot codes. For distant keys, auto uses echo or cut. Explicit styles still take priority.
 3. [ ] Record the main mix.
 4. [ ] Add performance effects including slip roll, brake echo, stutter, phaser, ping-pong delay and slicer.
 5. [ ] Separate stems for independent vocal, drum and bass mixing.

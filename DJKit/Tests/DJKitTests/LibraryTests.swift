@@ -38,6 +38,38 @@ private func temporaryFolder() throws -> URL {
 
 @MainActor
 struct LibraryTests {
+    @Test func keyDetectionAndCompatibility() throws {
+        let detector = try #require(KeyDetector())
+        // Independent frequency probes, each in its own FFT frame.
+        for hz in [261.63, 329.63, 392.0] {
+            detector.add((0..<16_384).map { Float(sin(2 * .pi * hz * Double($0) / 44_100)) }, rate: 44_100)
+        }
+        let c = try #require(detector.key)
+        #expect(c.name == "C" && c.wheel == "8B")
+        let am = try #require(KeyDetector.estimate([3, 0, 0, 0, 4, 0, 0, 0, 0, 5, 0, 0]))
+        #expect(am.name == "Am" && am.wheel == "8A" && c.matches(am))
+        #expect(c.matches(MusicalKey(rawValue: 7)!))
+        #expect(!c.matches(MusicalKey(rawValue: 6)!))
+        #expect(MusicalKey(rawValue: 4)!.matches(MusicalKey(rawValue: 11)!)) // 12B to 1B
+        #expect(KeyDetector.estimate(Array(repeating: 1, count: 12)) == nil)
+        #expect(KeyDetector.estimate(Array(repeating: 0, count: 12)) == nil)
+    }
+
+    @Test func musicalKeySurvivesLibraryUpdates() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "keys.sqlite").path
+        let store = try LibraryStore(path: path)
+        var track = Track(url: folder.appending(path: "test.caf"), title: "Test", artist: "", album: "",
+                          duration: 60, bpm: 120, bpmSource: .manual, firstBeat: 0.3, isAnalyzed: true)
+        track.key = MusicalKey(rawValue: 0)
+        let id = try store.insert([track])[0].id
+        let library = try Library(path: path)
+        library.setBPM(124, for: id)
+        let saved = try #require(try Library(path: path).track(id))
+        #expect(saved.key == track.key && saved.firstBeat == 0.3 && saved.bpm == 124)
+    }
+
     @Test(arguments: [85.0, 93.5, 100, 124, 128, 140]) func detectsBPM(bpm: Double) throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
