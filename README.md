@@ -205,3 +205,7 @@ DerivedData/Build/Products/Release/DJMac.app/Contents/MacOS/DJMac -libraryPath /
 ```
 
 See [PLAN.md](PLAN.md) for the roadmap.
+
+## License
+
+[MIT](LICENSE)
