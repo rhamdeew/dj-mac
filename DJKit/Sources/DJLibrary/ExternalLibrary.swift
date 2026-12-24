@@ -10,6 +10,8 @@ public struct ExternalLibrary: Identifiable, Sendable {
     public let files: [URL]
     public let skipped: Int
     public let duplicates: Int
+    public var isDjay: Bool { source.lastPathComponent == "MediaLibrary.db" }
+    private(set) var djayCues: [URL: [Int: Double]] = [:]
 
     public static func name(_ url: URL) -> String {
         switch url.pathExtension.lowercased() {
@@ -48,7 +50,7 @@ public struct ExternalLibrary: Identifiable, Sendable {
             }
         } else if url.pathExtension.lowercased() == "djaymedialibrary" || url.lastPathComponent == "MediaLibrary.db" {
             source = url.lastPathComponent == "MediaLibrary.db" ? url : url.appending(path: "MediaLibrary.db")
-            paths = try Self.djay(source)
+            paths = try Self.djay(source, cues: &djayCues)
         } else {
             throw ImportError.unsupported
         }
@@ -65,6 +67,7 @@ public struct ExternalLibrary: Identifiable, Sendable {
             if seen.insert(file.path).inserted { found.append(file) } else { repeats += 1 }
         }
         files = found
+        djayCues = djayCues.filter { seen.contains($0.key.path) }
         duplicates = repeats
         skipped = paths.count - found.count - repeats
     }
@@ -103,7 +106,7 @@ public struct ExternalLibrary: Identifiable, Sendable {
         }
     }
 
-    private static func djay(_ url: URL) throws -> [String?] {
+    private static func djay(_ url: URL, cues: inout [URL: [Int: Double]]) throws -> [String?] {
         // Keep SQLite's shared-memory files entirely outside the source package.
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appending(path: UUID().uuidString)
@@ -122,7 +125,14 @@ public struct ExternalLibrary: Identifiable, Sendable {
         guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw ImportError.invalid }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
-        let query = "SELECT data FROM database2 WHERE collection = 'localMediaItemLocations' ORDER BY rowid"
+        // Old or simplified exports may only have file references. Never join by title.
+        let hasKey = sqlite3_table_column_metadata(db, nil, "database2", "key", nil, nil, nil, nil, nil) == SQLITE_OK
+        let query = hasKey ? """
+            SELECT location.data, location.key, user.data
+            FROM database2 AS location
+            LEFT JOIN database2 AS user ON user.collection = 'mediaItemUserData' AND user.key = location.key
+            WHERE location.collection = 'localMediaItemLocations' ORDER BY location.rowid
+            """ : "SELECT data FROM database2 WHERE collection = 'localMediaItemLocations' ORDER BY rowid"
         guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { throw ImportError.invalid }
         let marker = Data("file:///".utf8)
         var paths: [String?] = []
@@ -139,8 +149,36 @@ public struct ExternalLibrary: Identifiable, Sendable {
                     continue
                 }
                 paths.append(file.path)
+                if hasKey, let key = sqlite3_column_text(statement, 1),
+                   sqlite3_column_bytes(statement, 2) <= 1_048_576, let blob = sqlite3_column_blob(statement, 2) {
+                    let record = Data(bytes: blob, count: Int(sqlite3_column_bytes(statement, 2)))
+                    let slots = DjayCues.parse(record, id: String(cString: key))
+                    if !slots.isEmpty { cues[file.standardizedFileURL] = slots }
+                }
             default: throw ImportError.invalid
             }
         }
+    }
+}
+
+extension ExternalLibrary {
+    public var canScanCues: Bool {
+        if isDjay { return !djayCues.isEmpty }
+        return (source.lastPathComponent == "database V2" || source.pathExtension.lowercased() == "crate")
+            && files.contains { $0.pathExtension.lowercased() == "mp3" }
+    }
+
+    public func scanCues() async throws -> [URL: [Int: Double]] {
+        if isDjay { return djayCues }
+        guard canScanCues else { return [:] }
+        let worker = Task.detached(priority: .utility) {
+            var result: [URL: [Int: Double]] = [:]
+            for file in files where file.pathExtension.lowercased() == "mp3" {
+                try Task.checkCancellation()
+                if let cues = try? SeratoCues.read(file), !cues.isEmpty { result[file] = cues }
+            }
+            return result
+        }
+        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
     }
 }

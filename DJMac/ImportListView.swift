@@ -32,7 +32,7 @@ struct ImportListView: View {
                     }.frame(height: 220)
                 }
                 if preview.canScanCues {
-                    Toggle("Import Serato hot cues into empty slots 1–4", isOn: $includeCues)
+                    Toggle("Import \(preview.isDjay ? "djay" : "Serato") hot cues into empty slots 1–4", isOn: $includeCues)
                         .disabled(importing)
                         .task(id: includeCues) {
                             guard includeCues, cues == nil else { return }
@@ -48,10 +48,10 @@ struct ImportListView: View {
                         }
                     if includeCues {
                         if let cues {
-                            Text("Found \(cues.values.reduce(0) { $0 + $1.count }) cue points in MP3 tags. Occupied and out-of-range slots are skipped.")
+                            Text("Found \(cues.values.reduce(0) { $0 + $1.count }) cue points in \(preview.isDjay ? "djay" : "MP3 tags"). Occupied and out-of-range slots are skipped.")
                                 .font(.caption).foregroundStyle(.secondary)
                         } else {
-                            ProgressView("Reading MP3 tags…").controlSize(.small)
+                            ProgressView("Reading hot cues…").controlSize(.small)
                         }
                     }
                 }

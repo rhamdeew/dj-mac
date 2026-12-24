@@ -72,3 +72,4 @@ Later: streaming services, more than two decks.
 
 1. [x] Preview and import local tracks from Serato crates, database V2 and djay Media Library into named DJ Mac lists. Preserve crate order and reuse existing tracks.
 2. [x] Optionally import Serato Markers2 hot cues from MP3 tracks into empty slots 1–4.
+3. [x] Import numbered djay hot cues for matching local tracks from supported TSAF v3 records.

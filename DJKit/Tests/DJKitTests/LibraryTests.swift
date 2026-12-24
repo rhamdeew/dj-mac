@@ -127,6 +127,94 @@ struct LibraryTests {
         await #expect(throws: ExternalLibrary.ImportError.self) { try await ExternalLibrary.preview(crate) }
     }
 
+    /// Small TSAF v3 archive with a start marker, numbered cues and an unrelated data field.
+    private func cueArchive() -> Data {
+        var data = Data("TSAF".utf8) + Data([3, 0, 3, 0]) + Data(count: 12)
+        func text(_ value: String) {
+            data.append(8)
+            data.append(contentsOf: value.utf8)
+            data.append(0)
+        }
+        func word(_ value: UInt32) {
+            while data.count % 4 != 0 { data.append(0) }
+            var value = value.littleEndian
+            withUnsafeBytes(of: &value) { data.append(contentsOf: $0) }
+        }
+        data.append(0x2B)
+        text("ADCMediaItemUserData")
+        text("local-track")
+        text("uuid")
+        data.append(0x2B)
+        text("ADCCuePoint") // String reference 3
+        data.append(0x13)
+        word(Float(0.1).bitPattern)
+        text("time")
+        data.append(0x2E)
+        text("number")
+        data.append(0)
+        text("startPoint")
+        data.append(0x0A)
+        word(4)
+        for (slot, time): (UInt8, Float) in [(1, 0.75), (4, 0.25), (5, 0.5), (2, .nan)] {
+            data += Data([0x2B, 5, 3, 0x13])
+            word(time.bitPattern)
+            data += Data([5, 4])
+            data += slot == 1 ? Data([0x2D]) : Data([0x0F, slot])
+            data += Data([5, 5, 0])
+        }
+        text("cuePoints")
+        data.append(0x15)
+        word(1)
+        data += Data([10, 0, 0, 0])
+        text("other")
+        data.append(0)
+        return data
+    }
+
+    @Test func djayCuesRequireMatchingIdentityAndCompleteArchive() {
+        let data = cueArchive()
+        #expect(DjayCues.parse(data, id: "local-track") == [0: 0.75, 3: 0.25])
+        #expect(DjayCues.parse(data, id: "different").isEmpty)
+        for length in 0..<data.count {
+            #expect(DjayCues.parse(data.prefix(length), id: "local-track").isEmpty)
+        }
+        var unknown = data
+        unknown[4] = 4
+        #expect(DjayCues.parse(unknown, id: "local-track").isEmpty)
+    }
+
+    @Test func djayCuesRespectOptInAndExistingSlots() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Demo.aiff")
+        try FileManager.default.copyItem(at: URL(filePath: "/System/Library/Sounds/Glass.aiff"), to: file)
+        let db = folder.appending(path: "MediaLibrary.db")
+        var handle: OpaquePointer?
+        try #require(sqlite3_open(db.path, &handle) == SQLITE_OK)
+        let location = file.absoluteString.utf8.map { String(format: "%02x", $0) }.joined()
+        let archive = cueArchive().map { String(format: "%02x", $0) }.joined()
+        let sql = """
+            CREATE TABLE database2(collection TEXT, key TEXT, data BLOB);
+            INSERT INTO database2 VALUES ('localMediaItemLocations','local-track',X'\(location)00');
+            INSERT INTO database2 VALUES ('mediaItemUserData','local-track',X'\(archive)');
+            """
+        let status = sqlite3_exec(handle, sql, nil, nil, nil)
+        sqlite3_close(handle)
+        try #require(status == SQLITE_OK)
+        let preview = try await ExternalLibrary.preview(db)
+        #expect(preview.isDjay && preview.canScanCues)
+        let library = try Library(path: ":memory:")
+        try await library.importList(preview)
+        await library.waitForAnalysis()
+        let track = try #require(library.track(at: file))
+        #expect(track.hotCues.isEmpty)
+        let cues = try await preview.scanCues()
+        #expect(cues[file] == [0: 0.75, 3: 0.25])
+        library.setHotCue(0, 0.5, for: track.id)
+        try await library.importList(preview, cues: cues)
+        #expect(library.track(track.id)?.hotCues == [0: 0.5, 3: 0.25])
+    }
+
     @Test func djayReadsOnlyLocalFileReferences() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

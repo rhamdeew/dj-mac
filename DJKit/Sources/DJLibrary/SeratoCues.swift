@@ -61,23 +61,3 @@ enum SeratoCues {
         return cues
     }
 }
-
-extension ExternalLibrary {
-    public var canScanCues: Bool {
-        (source.lastPathComponent == "database V2" || source.pathExtension.lowercased() == "crate")
-            && files.contains { $0.pathExtension.lowercased() == "mp3" }
-    }
-
-    public func scanCues() async throws -> [URL: [Int: Double]] {
-        guard canScanCues else { return [:] }
-        let worker = Task.detached(priority: .utility) {
-            var result: [URL: [Int: Double]] = [:]
-            for file in files where file.pathExtension.lowercased() == "mp3" {
-                try Task.checkCancellation()
-                if let cues = try? SeratoCues.read(file), !cues.isEmpty { result[file] = cues }
-            }
-            return result
-        }
-        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-    }
-}
