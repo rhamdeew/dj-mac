@@ -20,7 +20,12 @@ A two-deck DJ app for macOS, written in Swift. Mix by hand, with a Numark DJ2GO2
 ## Quickstart
 
 1. Download the DMG from [Releases](https://github.com/rhamdeew/dj-mac/releases) and drag **DJMac** onto **Applications**. You need a Mac with Apple silicon and macOS 15 or later.
-2. Open the app. The first time, allow it under **System Settings > Privacy & Security > Open Anyway**, because it is not notarized by Apple.
+2. Open the app. The first time, allow it under **System Settings > Privacy & Security > Open Anyway**, because it is not notarized by Apple. Or allow it from the terminal, once per version:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/DJMac.app
+   ```
+
 3. Drop a music folder onto the library and double-click two tracks.
 
 The [quickstart manual](docs/QUICKSTART.md) has the steps for each setup:

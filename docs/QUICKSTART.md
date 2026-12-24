@@ -17,6 +17,12 @@ You need a Mac with Apple silicon and macOS 15 or later.
 3. Open DJMac. macOS blocks the first launch, because the app is not notarized by Apple.
 4. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once per version.
 
+   Or skip steps 3 and 4 and run this in Terminal before opening the app. It removes the mark that macOS puts on downloads, so only use it on a DMG from the Releases page above:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/DJMac.app
+   ```
+
 No release there yet, or want to build it yourself? See [Build from source](../README.md#build-from-source).
 
 ### Play your first mix
