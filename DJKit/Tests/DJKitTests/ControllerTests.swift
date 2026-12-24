@@ -182,6 +182,17 @@ struct ControllerTests {
         #expect(abs(dj.deck(.a).volume - 20.0 / 127) < 1e-9)
     }
 
+    @Test func effectAmountFollowsAndReportsBothDecks() {
+        #expect(mapping.lights().contains(MIDIMessage(0xB0, 0x5B, 64)))
+        press(1, 0x00) // no pickup, even while playing
+        turn(1, 0x5B, 127)
+        #expect(dj.deck(.b).effectAmount == 1 && dj.deck(.a).effectAmount == 0.5)
+        turn(0, 0x5B, 0)
+        #expect(dj.deck(.a).effectAmount == 0)
+        #expect(mapping.lights().contains(MIDIMessage(0xB1, 0x5B, 127)))
+        #expect(mapping.lights().contains(MIDIMessage(0xB0, 0x5B, 0)))
+    }
+
     @Test func filteringClearsOnlyHiddenSelections() {
         let ids = library.tracks.map(\.id)
         dj.visibleTracks = ids
@@ -289,6 +300,14 @@ struct ControllerTests {
         func sent(_ bytes: [UInt8]) -> Bool { received.bytes.withLock { $0.contains { $0.contains(bytes) } } }
         await wait { sent(DJ2GO2.reportPositions) }
         await wait { sent([0x90, 0x00, 0x7F]) } // play light
+
+        // The phone app opens late and asks for everything again.
+        received.bytes.withLock { $0 = [] }
+        let hello: [UInt8] = [0xF0, 0x7D, 0x44, 0x4A, 0x02, 0x01, 0xF7]
+        let greeting = MIDIPacketListInit(&list)
+        _ = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, greeting, 0, hello.count, hello)
+        MIDIReceived(source, &list)
+        await wait { sent([0x90, 0x00, 0x7F]) }
 
         MIDIEndpointDispose(source)
         await wait { hub.connected == nil }

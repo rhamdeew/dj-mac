@@ -82,16 +82,34 @@ public final class ControllerHub {
         }
         MIDIInputPortCreateWithProtocol(client, "Input" as CFString, ._1_0, &input) { events, _ in
             var messages: [MIDIMessage] = []
+            var saidHello = false
             for packet in events.unsafeSequence() {
-                for word in packet.sequence() where word >> 28 == 2 { // MIDI 1.0 channel message
-                    messages.append(MIDIMessage(
-                        UInt8(word >> 16 & 0xFF), UInt8(word >> 8 & 0x7F), UInt8(word & 0x7F)))
+                let words = Array(packet.sequence())
+                var index = 0
+                while index < words.count {
+                    let word = words[index]
+                    let type = word >> 28
+                    if type == 2 { // MIDI 1.0 channel message
+                        messages.append(MIDIMessage(
+                            UInt8(word >> 16 & 0xFF), UInt8(word >> 8 & 0x7F), UInt8(word & 0x7F)))
+                    } else if type == 3, index + 1 < words.count {
+                        saidHello = saidHello || isHello(word, words[index + 1])
+                    }
+                    index += type < 3 ? 1 : type < 5 ? 2 : 4
                 }
             }
-            guard !messages.isEmpty else { return }
-            DispatchQueue.main.async { hub.hub?.receive(messages) }
+            guard saidHello || !messages.isEmpty else { return }
+            DispatchQueue.main.async { [messages, saidHello] in
+                if saidHello { hub.hub?.sentLights = [:] }
+                hub.hub?.receive(messages)
+            }
         }
         MIDIOutputPortCreate(client, "Output" as CFString, &output)
+    }
+
+    /// The phone controller sends `F0 7D 44 4A 02 <version> F7` when it opens and needs every light again.
+    private nonisolated static func isHello(_ first: UInt32, _ second: UInt32) -> Bool {
+        first & 0xF0FF_FFFF == 0x3005_7D44 && second >> 16 == 0x4A02
     }
 
     private func connect() {

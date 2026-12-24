@@ -21,6 +21,8 @@ public final class DJ2GO2 {
     /// Asks the controller to report where its knobs and faders stand.
     static let reportPositions: [UInt8] = [0xF0, 0x00, 0x01, 0x3F, 0x3C, 0x48, 0xF7]
 
+    /// MIDI's standard control for effect depth. The DJ2GO2 has no such knob.
+    private static let effectAmount: UInt8 = 0x5B
     private static let padEffects: [Effect] = [.echo, .reverb, .flanger]
     private static let ticksPerTurn = 236.0
     private static let secondsPerTurn = 1.8 // 33⅓ RPM
@@ -169,6 +171,10 @@ public final class DJ2GO2 {
             }
         case 0x16:
             return take("volume \(deck.rawValue)", Double(value) / 127, current: state.volume, span: 1) { .setVolume(deck, $0) }
+        case Self.effectAmount:
+            // Only the phone has this one. It shows the app's value, so it needs no pickup.
+            dj.send(.setEffectAmount(deck, Double(value) / 127))
+            return "Effect amount \(deck.rawValue)"
         default:
             return nil
         }
@@ -242,7 +248,7 @@ public final class DJ2GO2 {
 
     // MARK: Lights
 
-    /// Light state by status and note: 127 on, 0 off.
+    /// Light state by status and note: 127 on, 0 off. Also the effect amounts, for the phone's sliders.
     func lights() -> [MIDIMessage] {
         var result: [MIDIMessage] = []
         for (index, deck) in DeckID.allCases.enumerated() {
@@ -263,6 +269,8 @@ public final class DJ2GO2 {
                     ? state.effects.contains(Self.padEffects[pad]) : state.isKeyLocked)
             }
             light(pads, 0x23, state.loop != nil)
+            result.append(MIDIMessage(
+                0xB0 + UInt8(index), Self.effectAmount, UInt8((state.effectAmount * 127).rounded())))
         }
         return result
     }
