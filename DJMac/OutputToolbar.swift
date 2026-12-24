@@ -35,7 +35,7 @@ struct OutputToolbar: ToolbarContent {
             }
             .help(dj.recordingURL.map { "Stop recording \($0.lastPathComponent)" } ?? "Record the main mix to stereo WAV")
             .accessibilityLabel(dj.recordingURL == nil ? "Record main mix" : "Stop recording")
-            Toggle(isOn: Binding(get: { dj.stemsEnabled }, set: dj.setStemsEnabled)) {
+            Toggle(isOn: Binding(get: { dj.stemsEnabled }, set: { dj.setStemsEnabled($0) })) {
                 HStack(spacing: 5) {
                     SwitchMark(on: dj.stemsEnabled)
                     Text("Stems")

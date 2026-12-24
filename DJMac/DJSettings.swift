@@ -22,12 +22,12 @@ struct DJSettings: View {
             }
             Section("Automix") {
                 Stepper("Default play time    \(Int(dj.defaultPlaySeconds)) s",
-                        value: Binding(get: { dj.defaultPlaySeconds }, set: dj.setDefaultPlaySeconds),
+                        value: Binding(get: { dj.defaultPlaySeconds }, set: { dj.setDefaultPlaySeconds($0) }),
                         in: 15...3600, step: 15)
                 Text("Applies to upcoming tracks unless the agent specifies a duration.")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("Effects between transitions", isOn: Binding(get: { dj.autoEffects }, set: dj.setAutoEffects))
-                Slider(value: Binding(get: { dj.accentStrength }, set: dj.setAccentStrength), in: 0.1...1) {
+                Toggle("Effects between transitions", isOn: Binding(get: { dj.autoEffects }, set: { dj.setAutoEffects($0) }))
+                Slider(value: Binding(get: { dj.accentStrength }, set: { dj.setAccentStrength($0) }), in: 0.1...1) {
                     Text("Effect depth")
                 }.disabled(!dj.autoEffects)
             }
@@ -60,8 +60,8 @@ struct DJSettings: View {
         }
     }
 
-    private func output(_ name: String, selection: String?, fallback: String, change: @escaping (String?) -> Void) -> some View {
-        Picker(name, selection: Binding(get: { selection }, set: change)) {
+    private func output(_ name: String, selection: String?, fallback: String, change: @escaping @MainActor (String?) -> Void) -> some View {
+        Picker(name, selection: Binding(get: { selection }, set: { change($0) })) {
             Text(fallback).tag(String?.none)
             ForEach(dj.outputs.devices) { Text($0.name).tag(Optional($0.id)) }
             if let selection, !dj.outputs.devices.contains(where: { $0.id == selection }) {
