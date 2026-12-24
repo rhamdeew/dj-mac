@@ -2,12 +2,15 @@ import DJAudio
 import DJCore
 import DJLibrary
 import DJMIDI
+import DJRemote
 import SwiftUI
 
 @main
 struct DJMacApp: App {
     @State private var dj: DJController?
     @State private var hub: ControllerHub?
+    @State private var agents: AgentServer?
+    @State private var didStartAgents = false
     @State private var startupError: String?
 
     init() {
@@ -16,6 +19,7 @@ struct DJMacApp: App {
             let library = try UserDefaults.standard.string(forKey: "libraryPath").map(Library.init(path:)) ?? .standard()
             let dj = DJController(engine: try MixEngine(), library: library, settings: .standard)
             _dj = State(initialValue: dj)
+            _agents = State(initialValue: AgentServer(dj: dj))
             _hub = State(initialValue: ControllerHub(dj: dj))
         } catch {
             _startupError = State(initialValue: error.localizedDescription)
@@ -29,6 +33,7 @@ struct DJMacApp: App {
                     MixView(dj: dj).toolbar { OutputToolbar(dj: dj, hub: hub) }.onAppear {
                         dj.start()
                         hub.start()
+                        startAgents()
                         loadFromArguments(dj)
                     }
                 } else {
@@ -40,6 +45,13 @@ struct DJMacApp: App {
             .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1160, height: 940)
+    }
+
+    /// Mixing by hand works without it, so a failure is only logged.
+    private func startAgents() {
+        guard !didStartAgents else { return }
+        didStartAgents = true
+        do { try agents?.start() } catch { NSLog("Agents can't connect: %@", error.localizedDescription) }
     }
 
     /// `DJMac -deckA /path/one.mp3 -deckB /path/two.mp3`

@@ -17,6 +17,9 @@
      - Keep the two devices in time (each has its own clock); Bluetooth headphones will lag
 4. [x] **Numark DJ2GO2**: jogs, faders, pads, LEDs, hot-plug, its built-in main and headphone outputs
    - [ ] Confirm every control on the real hardware (built from published codes for the Touch model)
-5. [ ] **MCP server and skill**: an agent picks tracks and plans transitions; the app times them
+5. [x] **MCP server and skill**: an agent picks tracks and plans transitions; the app times them
+   - Build the helper once: `swift build -c release --package-path DJAgent`
+   - Open DJ Mac, start `claude` in this folder and ask it to mix (`.mcp.json` and the `dj-mix` skill are picked up there)
+   - Touching any deck or mixer control takes the mix back; "Let Agent Mix" returns it
 
 Later: recording, stems, streaming services, Serato/djay import, more than two decks.

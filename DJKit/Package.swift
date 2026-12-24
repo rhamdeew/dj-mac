@@ -5,7 +5,8 @@ let package = Package(
     name: "DJKit",
     platforms: [.macOS(.v15)],
     products: [
-        .library(name: "DJCore", targets: ["DJCore", "DJMIDI"]),
+        .library(name: "DJCore", targets: ["DJCore", "DJMIDI", "DJRemote"]),
+        .library(name: "DJLink", targets: ["DJLink"]),
         .library(name: "DJAudio", targets: ["DJAudio"]),
         .library(name: "DJLibrary", targets: ["DJLibrary"]),
     ],
@@ -14,6 +15,8 @@ let package = Package(
         .target(name: "DJLibrary"),
         .target(name: "DJCore", dependencies: ["DJAudio", "DJLibrary"]),
         .target(name: "DJMIDI", dependencies: ["DJCore", "DJAudio", "DJLibrary"]),
-        .testTarget(name: "DJKitTests", dependencies: ["DJCore", "DJMIDI", "DJAudio", "DJLibrary"]),
+        .target(name: "DJLink"),
+        .target(name: "DJRemote", dependencies: ["DJCore", "DJAudio", "DJLibrary", "DJLink"]),
+        .testTarget(name: "DJKitTests", dependencies: ["DJCore", "DJRemote", "DJLink", "DJMIDI", "DJAudio", "DJLibrary"]),
     ]
 )

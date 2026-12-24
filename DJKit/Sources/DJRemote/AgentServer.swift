@@ -1,0 +1,161 @@
+import DJAudio
+import DJCore
+import DJLibrary
+import DJLink
+import Foundation
+
+/// Answers agents: they look at the library and the decks, and plan the mix.
+@MainActor
+public final class AgentServer {
+    private let dj: DJController
+    private var mixer: AutoMixer { dj.autoMixer }
+
+    public init(dj: DJController) { self.dj = dj }
+
+    public func start(path: String = LocalSocket.defaultPath) throws {
+        try LocalSocket.listen(path: path) { [weak self] data in
+            let reply: AgentReply
+            if let request = try? JSONDecoder().decode(AgentRequest.self, from: data) {
+                reply = await self?.handle(request) ?? AgentReply("DJ Mac is closing.", isError: true)
+            } else {
+                reply = AgentReply("Unreadable request.", isError: true)
+            }
+            return (try? JSONEncoder().encode(reply)) ?? Data()
+        }
+    }
+
+    public func handle(_ request: AgentRequest) async -> AgentReply {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return AgentReply(String(decoding: try encoder.encode(try await perform(request)), as: UTF8.self))
+        } catch {
+            return AgentReply(error.localizedDescription, isError: true)
+        }
+    }
+
+    private struct Failure: LocalizedError { let errorDescription: String? }
+
+    private func perform(_ request: AgentRequest) async throws -> any Encodable {
+        let arguments = request.arguments
+        switch request.tool {
+        case "get_state": return state()
+        case "search_library": return search(arguments)
+        case "get_track": return try await describe(try track(arguments))
+        case "queue_track":
+            guard let style = MixStyle(rawValue: arguments.style ?? MixStyle.bassSwap.rawValue) else {
+                throw Failure(errorDescription: "style must be one of: \(MixStyle.allCases.map(\.rawValue).joined(separator: ", ")).")
+            }
+            try mixer.add(MixStep(
+                trackID: try track(arguments).id, style: style, beats: arguments.beats ?? (style == .echo ? 8 : 32),
+                startAt: arguments.start_at, entryAt: arguments.entry_at))
+            return state()
+        case "mix_now":
+            try mixer.mixNow()
+            return state()
+        case "clear_queue":
+            try mixer.clearQueue()
+            return state()
+        case "stop_music":
+            try mixer.stop()
+            return state()
+        case "wait":
+            let before = mixer.changes
+            let end = ContinuousClock.now + .seconds(min(max(arguments.seconds ?? 50, 0), 55))
+            while mixer.changes == before, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(200)) }
+            return state()
+        default:
+            throw Failure(errorDescription: "Unknown tool \(request.tool).")
+        }
+    }
+
+    private func track(_ arguments: AgentRequest.Arguments) throws -> Track {
+        guard let id = arguments.track_id, let track = dj.library.track(id) else {
+            throw Failure(errorDescription: "track_id must be an id from search_library.")
+        }
+        return track
+    }
+
+    // MARK: Answers
+
+    private struct TrackInfo: Encodable {
+        let track_id: Int64, title: String, artist: String, bpm: Double?, seconds: Double
+
+        init(_ track: Track) {
+            (track_id, title, artist) = (track.id, track.title, track.artist)
+            (bpm, seconds) = (track.bpm.map(rounded), rounded(track.duration))
+        }
+    }
+
+    private struct State: Encodable {
+        struct Deck: Encodable { let deck: String, track: TrackInfo?, is_playing: Bool, bpm_now: Double?, position: Double }
+        struct Step: Encodable { let track: TrackInfo?, style: String, beats: Int }
+        /// "agent" while the queue runs, "user" after a takeover, "idle" when nothing is planned.
+        let control: String
+        let decks: [Deck]
+        let queue: [Step]
+        let in_transition: Bool
+        let next_transition_in_seconds: Double?
+        let played_track_ids: [Int64]
+        let last_problem: String?
+    }
+
+    private func state() -> State {
+        let playing = DeckID.allCases.first { dj.deck($0).isPlaying }
+        return State(
+            control: mixer.control == .mixing ? "agent" : mixer.control.rawValue,
+            decks: DeckID.allCases.map {
+                State.Deck(
+                    deck: $0.rawValue, track: dj.track(on: $0).map(TrackInfo.init), is_playing: dj.deck($0).isPlaying,
+                    bpm_now: dj.currentBPM($0).map(rounded), position: rounded(dj.position($0)))
+            },
+            queue: mixer.queue.map {
+                State.Step(track: dj.library.track($0.trackID).map(TrackInfo.init), style: $0.style.rawValue, beats: $0.beats)
+            },
+            in_transition: mixer.isInTransition,
+            next_transition_in_seconds: mixer.nextStart.flatMap { start in
+                playing.map { rounded(max(start - dj.position($0), 0) / (1 + dj.deck($0).tempo)) }
+            },
+            played_track_ids: mixer.played,
+            last_problem: mixer.lastProblem)
+    }
+
+    private struct Results: Encodable { let total: Int, tracks: [TrackInfo] }
+
+    private func search(_ arguments: AgentRequest.Arguments) -> Results {
+        let found = dj.library.search(arguments.query ?? "").filter {
+            guard arguments.min_bpm != nil || arguments.max_bpm != nil else { return true }
+            guard let bpm = $0.bpm else { return false }
+            return bpm >= arguments.min_bpm ?? 0 && bpm <= arguments.max_bpm ?? .infinity
+        }
+        return Results(total: found.count, tracks: found.prefix(min(max(arguments.limit ?? 50, 1), 200)).map(TrackInfo.init))
+    }
+
+    private struct Details: Encodable {
+        /// Levels are 0...10.
+        struct Section: Encodable { let at: Double, level: Int, bass: Int }
+        let track: TrackInfo
+        let first_beat: Double?
+        let hot_cues: [Double]
+        let sections_32_beats: [Section]
+    }
+
+    private func describe(_ track: Track) async throws -> Details {
+        let url = track.url
+        let detail = try await Task.detached { try LoadedTrack(url: url).detail }.value
+        let length = 32 * 60 / (track.bpm ?? 120)
+        let sections = stride(from: track.firstBeat ?? 0, to: track.duration, by: length).map { start in
+            func level(_ values: [Float]) -> Int {
+                let from = min(max(Int(start * WaveformDetail.pointsPerSecond), 0), values.count)
+                let part = values[from..<min(from + Int(length * WaveformDetail.pointsPerSecond), values.count)]
+                return part.isEmpty ? 0 : Int((part.reduce(0, +) / Float(part.count) * 10).rounded())
+            }
+            return Details.Section(at: rounded(start), level: level(detail.peaks), bass: level(detail.lows))
+        }
+        return Details(
+            track: TrackInfo(track), first_beat: track.firstBeat.map(rounded),
+            hot_cues: track.hotCues.values.sorted().map(rounded), sections_32_beats: sections)
+    }
+}
+
+private func rounded(_ value: Double) -> Double { (value * 10).rounded() / 10 }

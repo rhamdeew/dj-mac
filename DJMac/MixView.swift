@@ -11,7 +11,9 @@ struct MixView: View {
             if let error = dj.outputs.error {
                 Label(error, systemImage: "speaker.slash.fill").foregroundStyle(.red)
             }
-            ParallelWaveforms(dj: dj).frame(height: 150)
+            AgentBanner(dj: dj)
+            // The banner takes its space from here, not from the library list.
+            ParallelWaveforms(dj: dj).frame(height: dj.autoMixer.control == .idle ? 150 : 98)
             HStack(spacing: 12) {
                 DeckView(dj: dj, id: .a, shortcutsEnabled: !isTyping)
                 mixer

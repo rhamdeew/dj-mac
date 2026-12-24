@@ -2,7 +2,7 @@ import DJAudio
 import DJLibrary
 import Foundation
 
-/// Every action in the app. The UI sends these now; MIDI and MCP will send the same ones.
+/// Every action in the app. The UI, controllers and the auto mixer all use these.
 public enum DJCommand: Codable, Sendable, Equatable {
     case load(DeckID, URL)
     case play(DeckID)
@@ -79,4 +79,17 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case removeTracks([Track.ID])
     case setBPM(Track.ID, Double)
     case redetectBPM([Track.ID])
+}
+
+extension DJCommand {
+    /// Whether this changes what the audience hears from the decks, and so takes the mix from an agent.
+    var touchesTheMix: Bool {
+        switch self {
+        case .setHeadphoneCue, .setHeadphoneMix, .setHeadphoneVolume, .setMainVolume, .setMainOutput, .setHeadphoneOutput,
+             .setFaderStart, .tapBPM, .setFirstBeat, .clearHotCue, .browse, .importFiles, .removeTracks, .setBPM, .redetectBPM:
+            false
+        default:
+            true
+        }
+    }
 }

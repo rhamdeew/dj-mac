@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "dj-mac": { "command": "DJAgent/.build/release/djmac-mcp" }
+  }
+}

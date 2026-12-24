@@ -88,6 +88,8 @@ public final class DJController {
     @ObservationIgnored public var visibleTracks: [Track.ID] = []
     @ObservationIgnored private var loopStarts: [DeckID: Double] = [:]
     @ObservationIgnored private let settings: UserDefaults?
+    /// Performs mixes planned by an agent.
+    @ObservationIgnored public private(set) lazy var autoMixer = AutoMixer(dj: self)
 
     /// - Parameter settings: where output choices are remembered, if anywhere.
     public init(engine: MixEngine, library: Library, settings: UserDefaults? = nil) {
@@ -144,7 +146,13 @@ public final class DJController {
         min(engine.displayPosition(id), deck(id).duration)
     }
 
+    /// Does what the user asked for. If an agent is mixing, touching the mix takes it over.
     public func send(_ command: DJCommand) {
+        if command.touchesTheMix { autoMixer.takeOver() }
+        perform(command)
+    }
+
+    func perform(_ command: DJCommand) {
         switch command {
         case let .load(deck, url):
             load(url, on: deck)
@@ -286,6 +294,7 @@ public final class DJController {
             let playing = engine.isPlaying(deck)
             if decks[deck]!.isPlaying != playing { decks[deck]!.isPlaying = playing }
         }
+        autoMixer.tick()
         advanceBlend()
         followTempo()
         keepBeatsAligned()
@@ -430,7 +439,7 @@ public final class DJController {
     }
 
     /// Loudness of a deck in the mix from its volume and the crossfader, as in `MixEngine`.
-    private func gain(_ deck: DeckID) -> Double {
+    func gain(_ deck: DeckID) -> Double {
         let angle = (crossfader + 1) * .pi / 4
         let volume = decks[deck]!.volume
         return volume * volume * max(deck == .a ? cos(angle) : sin(angle), 0)
@@ -472,7 +481,7 @@ public final class DJController {
     }
 
     /// Leader beats per beat of the other deck: 2 when a 140 track leads a 70 one.
-    private func beatRatio(_ deck: BeatGrid, _ leader: BeatGrid) -> Double {
+    func beatRatio(_ deck: BeatGrid, _ leader: BeatGrid) -> Double {
         [0.5, 1, 2].min { abs(log2(leader.bpm / $0 / deck.bpm)) < abs(log2(leader.bpm / $1 / deck.bpm)) }!
     }
 

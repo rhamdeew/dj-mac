@@ -199,12 +199,28 @@ public final class DJ2GO2 {
     private struct Pickup {
         var lastPosition: Double
         var lastSent: Double?
+        /// Where the knob stood before an agent started mixing.
+        var rest: Double?
     }
 
     private func take(
         _ name: String, _ position: Double, current: Double, span: Double, _ command: (Double) -> DJCommand
     ) -> String {
-        let known = pickups[name]
+        var known = pickups[name]
+        // During an agent's mix the app moves its faders and the hardware ones stay behind. Turning one
+        // on purpose takes over, wherever it stands.
+        var rest: Double?
+        if dj.autoMixer.control == .mixing {
+            rest = known?.rest ?? known?.lastPosition ?? position
+            guard abs(position - rest!) > span * 0.03 else {
+                if known == nil { known = Pickup(lastPosition: position) }
+                known!.lastPosition = position
+                known!.rest = rest
+                pickups[name] = known
+                return "\(name.capitalized): agent is mixing"
+            }
+            dj.autoMixer.takeOver()
+        }
         let isHeld = known?.lastSent.map { abs($0 - current) < span * 0.001 } ?? false
         let isClose = abs(position - current) < span * 0.03
         let hasCrossed = known.map { ($0.lastPosition - current) * (position - current) <= 0 } ?? false
