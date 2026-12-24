@@ -333,6 +333,33 @@ struct AutoMixTests {
         #expect(mixer.lastProblem != nil)
     }
 
+    @Test func harmonicSearchFiltersBeforeLimiting() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).sqlite").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let store = try LibraryStore(path: path)
+        let keys: [Int?] = [0, nil, 6, 21, 7]
+        let saved = try store.insert(keys.enumerated().map { index, key in
+            var track = Track(url: URL(filePath: "/test/\(index)"), title: "Test", artist: "", album: "",
+                              duration: 60, bpm: 120 + Double(index), bpmSource: .manual, isAnalyzed: true)
+            track.key = key.flatMap(MusicalKey.init(rawValue:))
+            return track
+        })
+        let server = AgentServer(dj: DJController(engine: engine, library: try Library(path: path)))
+        var args = AgentRequest.Arguments()
+        args.compatible_with = saved[0].id
+        args.limit = 1
+        let request = AgentRequest(tool: "search_library", arguments: args)
+        let reply = await server.handle(try JSONDecoder().decode(AgentRequest.self, from: JSONEncoder().encode(request)))
+        #expect(reply.text.contains(#""total":2"#) && reply.text.contains(#""camelot":"8A""#))
+        args.min_bpm = 124
+        let filtered = await server.handle(AgentRequest(tool: "search_library", arguments: args))
+        #expect(filtered.text.contains(#""total":1"#) && filtered.text.contains(#""camelot":"9B""#))
+        for id in [saved[1].id, 999] {
+            args.compatible_with = id
+            #expect(await server.handle(AgentRequest(tool: "search_library", arguments: args)).isError)
+        }
+    }
+
     @Test func agentsTalkOverTheSocket() async throws {
         let id = try await track(bpm: 120)
         let path = NSTemporaryDirectory() + "dj\(UInt32.random(in: 0...999_999)).sock"

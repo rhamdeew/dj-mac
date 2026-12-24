@@ -109,6 +109,7 @@ public struct AgentRequest: Codable, Sendable {
         public var query: String?
         public var min_bpm: Double?
         public var max_bpm: Double?
+        public var compatible_with: Int64?
         public var limit: Int?
         public var track_id: Int64?
         public var style: String?

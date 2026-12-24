@@ -20,9 +20,14 @@ let tools = [
         inputSchema: schema(), annotations: [.readOnly(true)]),
     Tool(
         name: "search_library",
-        description: "Finds tracks by title, artist or album. Leave query out to list everything.",
+        description: """
+        Finds tracks by title, artist, album, BPM and harmonic compatibility. Results include key and camelot when known. \
+        For a long blend, try compatible_with using the last planned track ID and a close BPM range. If no match fits, \
+        retry without compatible_with and use echo or cut for distant keys.
+        """,
         inputSchema: schema([
             "query": ["type": "string"], "min_bpm": number("Lowest BPM"), "max_bpm": number("Highest BPM"),
+            "compatible_with": integer("Track ID. Return other tracks with the same, relative or neighboring Camelot key. Excludes unknown keys."),
             "limit": integer("Most tracks to return, 50 by default, 200 at most"),
         ]), annotations: [.readOnly(true)]),
     Tool(

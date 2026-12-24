@@ -40,7 +40,7 @@ public final class AgentServer {
         let arguments = request.arguments
         switch request.tool {
         case "get_state": return state()
-        case "search_library": return search(arguments)
+        case "search_library": return try search(arguments)
         case "get_track": return try await describe(try track(arguments))
         case "queue_track":
             guard let style = MixStyle(rawValue: arguments.style ?? MixStyle.auto.rawValue) else {
@@ -127,8 +127,21 @@ public final class AgentServer {
 
     private struct Results: Encodable { let total: Int, tracks: [TrackInfo] }
 
-    private func search(_ arguments: AgentRequest.Arguments) -> Results {
+    private func search(_ arguments: AgentRequest.Arguments) throws -> Results {
+        var reference: MusicalKey?
+        if let id = arguments.compatible_with {
+            guard let track = dj.library.track(id) else {
+                throw Failure(errorDescription: "compatible_with must be a track ID from search_library.")
+            }
+            guard let key = track.key else {
+                throw Failure(errorDescription: "Reference key unknown. Omit compatible_with and search by BPM.")
+            }
+            reference = key
+        }
         let found = dj.library.search(arguments.query ?? "").filter {
+            if let reference {
+                guard $0.id != arguments.compatible_with, let key = $0.key, reference.matches(key) else { return false }
+            }
             guard arguments.min_bpm != nil || arguments.max_bpm != nil else { return true }
             guard let bpm = $0.bpm else { return false }
             return bpm >= arguments.min_bpm ?? 0 && bpm <= arguments.max_bpm ?? .infinity

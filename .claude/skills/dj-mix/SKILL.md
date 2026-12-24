@@ -20,6 +20,9 @@ You choose the tracks and plan the transitions. The app performs them on the bea
 ## Choosing the order
 
 - Keep neighbours within 6% BPM. Up to 12% can be blended but sounds stretched. 70 and 140 count as equal.
+- For long overlaps, call `search_library` with `compatible_with` set to the last planned track ID
+  (or the playing track ID if the queue is empty). Combine it with BPM and mood preferences.
+  If the reference key is unknown or no suitable matches remain, retry without this filter.
 - Among similarly suitable tracks, prefer compatible `camelot` codes for long overlaps. Use the same code,
   the same number with A/B exchanged, or a neighboring number with the same letter (12 wraps to 1).
   Missing keys are uncertain. Keep the requested order and use echo or cut for distant known keys.
