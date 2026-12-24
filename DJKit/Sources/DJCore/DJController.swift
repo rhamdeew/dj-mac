@@ -37,7 +37,7 @@ public struct DeckState: Sendable, Equatable {
 @MainActor
 @Observable
 public final class DJController {
-    public nonisolated static let loopLengths = [0.5, 1, 2, 4, 8, 16, 32]
+    public nonisolated static let loopLengths = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32]
     public nonisolated static let tempoRanges = [0.08, 0.16, 0.5]
 
     public private(set) var decks: [DeckID: DeckState] = [.a: DeckState(), .b: DeckState()]
@@ -349,9 +349,9 @@ public final class DJController {
         engine.seek(deck, to: target)
     }
 
-    private func nearestBeat(_ deck: DeckID, to seconds: Double) -> Double? {
+    private func nearestBeat(_ deck: DeckID, to seconds: Double, spacing: Double = 1) -> Double? {
         guard let grid = beatGrid(deck) else { return nil }
-        let period = 60 / grid.bpm
+        let period = spacing * 60 / grid.bpm
         let beat = grid.firstBeat + ((seconds - grid.firstBeat) / period).rounded() * period
         return beat < 0 ? beat + period : beat
     }
@@ -402,7 +402,9 @@ public final class DJController {
 
     private func toggleLoop(_ deck: DeckID) {
         guard decks[deck]!.loop == nil else { return setLoop(nil, on: deck) }
-        guard let start = nearestBeat(deck, to: engine.position(deck)) else { return }
+        // A short loop snapped to a whole beat can already be over when enabled.
+        let spacing = min(1, 2 * decks[deck]!.loopBeats)
+        guard let start = nearestBeat(deck, to: engine.position(deck), spacing: spacing) else { return }
         startLoop(at: start, on: deck)
     }
 

@@ -55,20 +55,20 @@ struct CueLoopRow: View {
     }
 
     private func loopButton(_ deck: DeckState) -> some View {
-        let beats = deck.loopBeats < 1 ? "½" : String(Int(deck.loopBeats))
+        let beats = deck.loopBeats < 1 ? "1/\(Int(1 / deck.loopBeats))" : String(Int(deck.loopBeats))
         return Button { dj.send(.toggleLoop(id)) } label: {
             PadLabel(text: "Loop \(beats)", width: 62, color: id.color, isLit: deck.loop != nil)
         }
         .buttonStyle(.plain)
         .disabled(dj.beatGrid(id) == nil)
         .keyboardShortcut(shortcutsEnabled ? KeyboardShortcut(id == .a ? "e" : "i", modifiers: []) : nil)
-        .help("Loop \(beats) beats from the nearest beat, or end the loop (\(id == .a ? "E" : "I"))")
+        .help("Loop \(beats) beats on the grid, or end the loop (\(id == .a ? "E" : "I"))")
         .accessibilityAddTraits(deck.loop != nil ? .isSelected : [])
     }
 
     private func sizeButton(_ name: String, icon: String, deck: DeckState, offset: Int) -> some View {
         let sizes = DJController.loopLengths
-        let index = (sizes.firstIndex(of: deck.loopBeats) ?? 3) + offset
+        let index = (sizes.firstIndex(of: deck.loopBeats) ?? sizes.startIndex) + offset
         return Button { dj.send(.setLoopBeats(id, sizes[index])) } label: {
             Image(systemName: icon).font(.system(size: 11, weight: .bold)).frame(width: 20, height: 28)
                 .contentShape(Rectangle())

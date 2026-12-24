@@ -234,6 +234,22 @@ struct SyncTests {
         #expect(abs(dj.position(.a) - 3.2) < 0.001)
     }
 
+    @Test(arguments: [0.25, 0.125])
+    func shortLoopsCatchPlaybackBetweenBeats(beats: Double) async throws {
+        try await load(.a, bpm: 120, firstBeat: 0)
+        dj.send(.play(.a))
+        try render(2.2)
+        dj.send(.setLoopBeats(.a, beats))
+        dj.send(.toggleLoop(.a))
+        let loop = try #require(dj.deck(.a).loop)
+        #expect(loop.upperBound - loop.lowerBound == beats / 2)
+        try render(1)
+        #expect(loop.contains(dj.position(.a)))
+        dj.send(.toggleLoop(.a))
+        try render(0.5)
+        #expect(dj.position(.a) > loop.upperBound)
+    }
+
     @Test func shrinkingALoopPullsPlaybackBackInside() async throws {
         try await load(.a, bpm: 120, firstBeat: 0)
         dj.send(.toggleLoop(.a)) // 0 to 2

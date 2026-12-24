@@ -62,6 +62,11 @@ struct ControllerTests {
         #expect(dj.deck(.b).loop == 0...0.5) // resized, not switched off
         press(5, 0x12)
         #expect(dj.deck(.b).loop == nil)
+        press(5, 0x11)
+        for beats in [0.5, 0.25, 0.125, 0.125] {
+            press(5, 0x24)
+            #expect(dj.deck(.b).loop == 0...(beats / 4))
+        }
         press(4, 0x31)
         #expect(dj.deck(.a).effects == [.echo])
         press(4, 0x34)
