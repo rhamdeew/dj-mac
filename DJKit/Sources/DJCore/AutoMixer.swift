@@ -91,6 +91,7 @@ public final class AutoMixer {
     /// Counts finished transitions and lost steps, so agents can wait for news.
     public private(set) var changes = 0
     public private(set) var lastProblem: String?
+    @ObservationIgnored private var vocalMoves: [DeckID: Double] = [:]
     private var transition: Transition? {
         didSet { if transition == nil { progress = nil } }
     }
@@ -182,6 +183,7 @@ public final class AutoMixer {
     public func stop() throws {
         try requireControl()
         endAccent()
+        restoreVocals()
         dropQueue()
         transition = nil
         for deck in DeckID.allCases { dj.perform(.pause(deck)) }
@@ -230,6 +232,7 @@ public final class AutoMixer {
 
     public func handBack() {
         guard control == .user else { return }
+        restoreVocals()
         endAccent()
         for deck in DeckID.allCases {
             dj.perform(.setReverse(deck, false))
@@ -518,7 +521,8 @@ public final class AutoMixer {
             }
             if dj.deck(deck).filter != channel.filter { dj.perform(.setFilter(deck, channel.filter)) }
         }
-        guard beat < beats else { return }
+        guard beat < beats else { return restoreVocals() }
+        if style.matchesBeats && dj.stemsEnabled { mixVocals(transition, beat: beat) }
         if let loop = style.loop(at: beat, of: beats) {
             if dj.deck(old).loopBeats != loop { dj.perform(.setLoopBeats(old, loop)) }
             if dj.deck(old).loop == nil { dj.perform(.toggleLoop(old)) }
@@ -527,6 +531,37 @@ public final class AutoMixer {
             dj.perform(.setEffect(old, .echo, true))
         }
         progress = Progress(style: style, from: old, beat: beat, beats: beats, handover: style.handover * beats)
+    }
+
+    /// Keep one lead voice in front and trade it over the beat around the handover.
+    private func mixVocals(_ transition: Transition, beat: Double) {
+        let old = transition.from, new = transition.to
+        guard let a = dj.vocals[old], let b = dj.vocals[new] else { return }
+        let incoming = transition.plan.entry + beat / transition.beatRate
+        let clash = a.near(dj.position(old)) && b.near(incoming)
+        let handover = transition.plan.style.handover * transition.plan.beats
+        let trade = (beat - handover + 0.5).clamped(to: 0...1)
+        for (deck, depth) in [(old, trade), (new, 1 - trade)] {
+            // Leave manually adjusted vocals alone. Release more slowly between lines.
+            guard let current = dj.deck(deck).stemGains[.vocals],
+                  current == (vocalMoves[deck] ?? 1) else { continue }
+            let target = clash ? 1 - 0.9 * depth : 1
+            let gain = current + (target - current).clamped(to: -0.25...0.125)
+            guard gain != current else { continue }
+            dj.perform(.setStemGain(deck, .vocals, gain))
+            vocalMoves[deck] = gain
+        }
+    }
+
+    func forgetVocalMove(on deck: DeckID) {
+        vocalMoves[deck] = nil
+    }
+
+    private func restoreVocals() {
+        for (deck, last) in vocalMoves where dj.deck(deck).stemGains[.vocals] == last {
+            dj.perform(.setStemGain(deck, .vocals, 1))
+        }
+        vocalMoves.removeAll()
     }
 
     private func side(_ deck: DeckID) -> Double { deck == .a ? -1 : 1 }

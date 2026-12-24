@@ -55,5 +55,5 @@ Later: streaming services, Serato/djay import, more than two decks.
 ## Phase 3
 
 1. [x] Reuse cached stems during automix when Stems is enabled. Never run separation automatically.
-2. [ ] Reduce overlapping vocals during beat-matched transitions.
+2. [x] Reduce overlapping vocals during beat-matched transitions.
 3. [ ] Infer eight-bar phrase boundaries from recurring bass changes, with a grid fallback.

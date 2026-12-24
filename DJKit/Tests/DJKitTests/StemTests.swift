@@ -9,10 +9,10 @@ import DJLibrary
 struct StemTests {
     private let cacheRoot = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
 
-    private func fixture(rate: Double = 44_100, level: Double = 0.2) throws -> URL {
+    private func fixture(rate: Double = 44_100, level: Double = 0.2, seconds: Int = 2) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
-        let count = Int(rate) * 2
+        let count = Int(rate) * seconds
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
         buffer.frameLength = AVAudioFrameCount(count)
         for i in 0..<count {
@@ -73,6 +73,63 @@ struct StemTests {
         renderer.isPlaying = true
         render()
         #expect(abs(l.max()! - 0.2) < 0.0001)
+    }
+
+    @Test(arguments: [false, true])
+    func overlappingVocalsTradeAtHandover(takeOver: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let cache = StemCache(directory: cacheRoot)
+        let url = try fixture(seconds: 10)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try LoadedTrack(url: url)
+        let h = source.header.pointee
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        // A vocal line lasting six seconds, followed by an instrumental section.
+        var parts = Data(bytes: h.left, count: 6 * 44100 * 4)
+        parts.count = h.frames * 24
+        try parts.write(to: cache.file(for: source))
+        let engine = try MixEngine(offline: true)
+        let library = try Library(path: ":memory:")
+        let dj = DJController(engine: engine, library: library, stemCache: cache)
+        await library.importFiles([url])
+        await library.waitForAnalysis()
+        let id = try #require(library.track(at: url)?.id)
+        library.setBPM(120, for: id)
+        library.setFirstBeat(0, for: id)
+        dj.setStemsEnabled(true)
+        let mixer = dj.autoMixer
+        try mixer.add(MixStep(trackID: id, entryAt: 0))
+        try mixer.add(MixStep(trackID: id, style: .bassSwap, beats: 12, startAt: 2, entryAt: 0))
+        func run(_ ticks: Int) async throws {
+            for _ in 0..<ticks {
+                dj.refresh()
+                for deck in DeckID.allCases {
+                    await dj.waitForLoad(deck)
+                    await dj.waitForSeparation(deck)
+                }
+                _ = try engine.renderOffline(frames: 2205)
+            }
+        }
+        try await run(62)
+        #expect(dj.deck(.a).stemGains[.vocals] == 1)
+        #expect((dj.deck(.b).stemGains[.vocals] ?? 1) < 0.15)
+        #expect(mixer.control == .mixing)
+        if takeOver {
+            dj.send(.setStemGain(.b, .vocals, 0.4))
+            #expect(mixer.control == .user)
+            mixer.handBack()
+            #expect(dj.deck(.b).stemGains[.vocals] == 0.4)
+            return
+        }
+        try await run(52)
+        #expect((dj.deck(.a).stemGains[.vocals] ?? 1) < 0.15)
+        #expect(dj.deck(.b).stemGains[.vocals] == 1)
+        try await run(28)
+        #expect(mixer.isInTransition)
+        #expect(dj.deck(.a).stemGains[.vocals] == 1)
+        try await run(24)
+        #expect(!mixer.isInTransition)
+        #expect(dj.deck(.b).stemGains.values.allSatisfy { $0 == 1 })
     }
 
     @Test func automixChecksCacheOncePerLoadAndOnlyWhenEnabled() async throws {

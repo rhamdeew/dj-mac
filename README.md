@@ -54,6 +54,10 @@ open DerivedData/Build/Products/Release/DJMac.app
 2. Keep mixing while the local worker runs. Click **Cancel** to stop preparation. Loading another track cancels it too.
 3. Click a part to mute or restore it, drag vertically to adjust its level, or right-click to solo it or restore all parts.
 
+With **Stems** enabled, automix looks for cached parts in the background as it prepares a transition. A cache miss keeps the original mix playing. Only **Prepare stems** starts separation.
+
+When both tracks have stems, automix compares the vocal levels during beat-matched transitions. If both voices are prominent, it lowers the incoming voice before the handover and the outgoing voice afterwards by up to 20 dB. It leaves instrumental passages and manually adjusted vocal levels alone. Separation bleed can affect detection.
+
 Preparing stems leaves automix running. Changing a stem level takes over the mix. Switching **Stems** off cancels preparation on both decks, restores the original mix and releases the parts from memory. Loading a new track also releases that deck's parts. The original file stays untouched.
 
 **Prepare stems** checks the decoded audio against completed results in `~/Library/Caches/DJMac/Stems`. The same audio can be reused on either deck and after relaunch. The cache holds up to 4 GiB, about 64 MB per minute at 44.1 kHz. Older, less recently used results are evicted first. macOS may also clear cached files. Quitting cancels unfinished work and removes scratch files. The next launch cleans up abandoned jobs after a crash.
@@ -136,5 +140,3 @@ DerivedData/Build/Products/Release/DJMac.app/Contents/MacOS/DJMac -libraryPath /
 ```
 
 See [PLAN.md](PLAN.md) for the roadmap.
-
-With **Stems** enabled, automix looks for cached parts in the background as it prepares a transition. A cache miss keeps the original mix playing. Only **Prepare stems** starts separation.

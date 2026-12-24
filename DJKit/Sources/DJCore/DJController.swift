@@ -105,6 +105,7 @@ public final class DJController {
     @ObservationIgnored private var scratching: Set<DeckID> = []
     @ObservationIgnored private var taps: [DeckID: [ContinuousClock.Instant]] = [:]
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
+    @ObservationIgnored private(set) var vocals: [DeckID: VocalActivity] = [:]
     @ObservationIgnored private var checkedStemCache: Set<DeckID> = []
     private let stemCache: StemCache
     @ObservationIgnored private var separations: [DeckID: UUID] = [:]
@@ -180,6 +181,7 @@ public final class DJController {
     /// Does what the user asked for. If an agent is mixing, touching the mix takes it over.
     public func send(_ command: DJCommand) {
         if command.touchesTheMix { autoMixer.takeOver() }
+        if case .setStemGain(let deck, .vocals, _) = command { autoMixer.forgetVocalMove(on: deck) }
         perform(command)
     }
 
@@ -708,10 +710,12 @@ public final class DJController {
         stemsEnabled = enabled
         guard !enabled else { return }
         checkedStemCache.removeAll()
+        vocals.removeAll()
         for deck in DeckID.allCases {
             cancelSeparation(deck)
             decks[deck]!.separationError = nil
             decks[deck]!.stemGains = [:]
+            autoMixer.forgetVocalMove(on: deck)
             engine.releaseStems(on: deck)
         }
     }
@@ -735,9 +739,12 @@ public final class DJController {
         decks[deck]!.separationError = nil
         let id = UUID()
         separations[deck] = id
-        let work = Task.detached(priority: .utility) { [stemCache] () throws -> LoadedTrack? in
-            if cacheOnly { return try source.cachedStems(in: stemCache) }
-            return try await source.separatingStems(cache: stemCache)
+        let work = Task.detached(priority: .utility) { [stemCache] () throws -> (LoadedTrack, VocalActivity)? in
+            let result: LoadedTrack?
+            if cacheOnly { result = try source.cachedStems(in: stemCache) }
+            else { result = try await source.separatingStems(cache: stemCache) }
+            guard let result else { return nil }
+            return (result, try VocalActivity(track: result))
         }
         stemJobs[id] = Task { [weak self] in
             let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
@@ -748,7 +755,8 @@ public final class DJController {
             self.decks[deck]!.isSeparating = false
             switch result {
             case .success(let track):
-                if let track, self.engine.installStems(track, on: deck) {
+                if let (samples, activity) = track, self.engine.installStems(samples, on: deck) {
+                    self.vocals[deck] = activity
                     self.decks[deck]!.stemGains = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
                 }
             case .failure(let error):
@@ -791,6 +799,8 @@ public final class DJController {
                     try await Task.sleep(for: .milliseconds(40))
                 }
                 engine.setTrack(track, on: deck)
+                autoMixer.forgetVocalMove(on: deck)
+                vocals[deck] = nil
                 checkedStemCache.remove(deck)
                 decks[deck]!.stemGains = [:]
                 taps[deck] = nil
