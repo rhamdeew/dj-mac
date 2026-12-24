@@ -13,7 +13,7 @@ struct ControllerTests {
     let library: Library
     let dj: DJController
     let mapping: DJ2GO2
-    private static let sound = URL(filePath: "/System/Library/Sounds/Submarine.aiff")
+    private static let sound = URL(filePath: "/System/Library/Sounds/Funk.aiff")
 
     init() async throws {
         engine = try MixEngine(offline: true)
@@ -97,6 +97,58 @@ struct ControllerTests {
         #expect(abs(dj.position(.a) - 0.615) < 0.003)
     }
 
+    @Test func unpluggingEndsHeldCuePreviews() throws {
+        _ = try engine.renderOffline(frames: 512)
+        for channel: UInt8 in [0, 1] {
+            mapping.handle(MIDIMessage(0x90 | channel, 0x01, 127))
+        }
+        _ = try engine.renderOffline(frames: 4410)
+        for deck in DeckID.allCases { #expect(dj.position(deck) > 0.05) }
+        mapping.reset()
+        _ = try engine.renderOffline(frames: 512)
+        for deck in DeckID.allCases {
+            #expect(!dj.deck(deck).isPlaying)
+            #expect(dj.position(deck) < 0.005)
+        }
+    }
+
+    @Test func unpluggingKeepsLatchedPlayback() {
+        mapping.handle(MIDIMessage(0x90, 0x01, 127))
+        press(0, 0x00)
+        mapping.reset()
+        #expect(dj.deck(.a).isPlaying)
+    }
+
+    @Test func padAndTransportLightsFollowBothDecks() {
+        func lit(_ status: UInt8, _ number: UInt8) -> Bool {
+            mapping.lights().contains(MIDIMessage(status, number, 127))
+        }
+        for channel: UInt8 in [0, 1] {
+            let buttons = 0x90 + channel, pads = 0x94 + channel
+            #expect(lit(buttons, 1))
+            press(channel, 0)
+            #expect(lit(buttons, 0))
+            #expect(!lit(buttons, 1))
+            press(channel, 0)
+            press(channel, 0x1B)
+            #expect(lit(buttons, 0x1B))
+            for slot: UInt8 in 1...4 {
+                press(channel + 4, slot)
+                #expect(lit(pads, slot))
+                press(channel + 4, 8 + slot)
+                #expect(!lit(pads, slot))
+                press(channel + 4, 0x10 + slot)
+                #expect(lit(pads, 0x10 + slot))
+                #expect(lit(pads, 0x23))
+                press(channel + 4, 0x23)
+                #expect(!lit(pads, 0x23))
+                let wasLit = lit(pads, 0x30 + slot)
+                press(channel + 4, 0x30 + slot)
+                #expect(lit(pads, 0x30 + slot) != wasLit)
+            }
+        }
+    }
+
     @Test func unpluggingReleasesTheJog() throws {
         press(0, 0x00)
         mapping.handle(MIDIMessage(0x90, 0x06, 127))
@@ -158,13 +210,14 @@ struct ControllerTests {
         var client = MIDIClientRef(), source = MIDIEndpointRef(), destination = MIDIEndpointRef()
         #expect(MIDIClientCreate("DJMac test" as CFString, nil, nil, &client) == noErr)
         defer { MIDIClientDispose(client) }
-        makeVirtualDestination(client, &destination) { bytes in received.bytes.withLock { $0.append(bytes) } }
-        #expect(MIDISourceCreate(client, "DJ2GO2 Touch Test" as CFString, &source) == noErr)
+        let name = "DJMac Fixture " + UUID().uuidString
+        makeVirtualDestination(client, &destination, name: name) { bytes in received.bytes.withLock { $0.append(bytes) } }
+        #expect(MIDISourceCreate(client, name as CFString, &source) == noErr)
 
-        let hub = ControllerHub(dj: dj)
+        let hub = ControllerHub(dj: dj, endpointName: name)
         hub.isMonitoring = true
         hub.start()
-        await wait { hub.connected == "DJ2GO2 Touch Test" }
+        await wait { hub.connected == name }
 
         var list = MIDIPacketList()
         let packet = MIDIPacketListInit(&list)
@@ -189,9 +242,9 @@ struct ControllerTests {
 }
 
 private func makeVirtualDestination(
-    _ client: MIDIClientRef, _ endpoint: inout MIDIEndpointRef, onBytes: @escaping @Sendable ([UInt8]) -> Void
+    _ client: MIDIClientRef, _ endpoint: inout MIDIEndpointRef, name: String, onBytes: @escaping @Sendable ([UInt8]) -> Void
 ) {
-    MIDIDestinationCreateWithBlock(client, "DJ2GO2 Touch Test" as CFString, &endpoint) { list, _ in
+    MIDIDestinationCreateWithBlock(client, name as CFString, &endpoint) { list, _ in
         for packet in list.unsafeSequence() { onBytes(Array(packet.bytes())) }
     }
 }

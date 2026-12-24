@@ -28,13 +28,16 @@ public final class DJ2GO2 {
 
     private let dj: DJController
     private var pickups: [String: Pickup] = [:]
+    private var heldCues: Set<DeckID> = []
     private var touched: Set<DeckID> = []
 
     public init(dj: DJController) { self.dj = dj }
 
-    /// Lets go of the jogs, for when the controller is unplugged.
+    /// Unplugging loses the release messages for held controls.
     func reset() {
         for deck in touched { dj.send(.scratchEnd(deck)) }
+        for deck in heldCues { dj.send(.cueUp(deck)) }
+        heldCues = []
         touched = []
         pickups = [:]
     }
@@ -69,6 +72,7 @@ public final class DJ2GO2 {
     private func button(_ number: UInt8, _ isDown: Bool, _ deck: DeckID) -> String? {
         switch number {
         case 0x01:
+            if isDown { heldCues.insert(deck) } else { heldCues.remove(deck) }
             dj.send(isDown ? .cueDown(deck) : .cueUp(deck))
             return "Cue \(deck.rawValue) \(isDown ? "down" : "up")"
         case 0x06:

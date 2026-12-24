@@ -34,7 +34,15 @@ public final class ControllerHub {
 
     private static let logLength = 12
 
-    public init(dj: DJController) { mapping = DJ2GO2(dj: dj) }
+    private let endpointName: String?
+
+    public convenience init(dj: DJController) { self.init(dj: dj, endpointName: nil) }
+
+    /// Tests use a dedicated virtual pair that production hubs cannot discover.
+    init(dj: DJController, endpointName: String?) {
+        self.endpointName = endpointName
+        mapping = DJ2GO2(dj: dj)
+    }
 
     isolated deinit {
         lightTask?.cancel()
@@ -81,7 +89,7 @@ public final class ControllerHub {
     }
 
     private func connect() {
-        let found = (0..<MIDIGetNumberOfSources()).map(MIDIGetSource).first { Self.isController($0) }
+        let found = (0..<MIDIGetNumberOfSources()).map(MIDIGetSource).first { isController($0) }
         if found != source {
             if let source {
                 MIDIPortDisconnectSource(input, source)
@@ -90,7 +98,7 @@ public final class ControllerHub {
             source = found
             if let found { MIDIPortConnectSource(input, found, nil) }
         }
-        let target = (0..<MIDIGetNumberOfDestinations()).map(MIDIGetDestination).first { Self.isController($0) }
+        let target = (0..<MIDIGetNumberOfDestinations()).map(MIDIGetDestination).first { isController($0) }
         if target != destination {
             destination = target
             sentLights = [:]
@@ -99,8 +107,10 @@ public final class ControllerHub {
         connected = source.map(Self.name)
     }
 
-    private static func isController(_ endpoint: MIDIEndpointRef) -> Bool {
-        name(endpoint).localizedCaseInsensitiveContains("DJ2GO2")
+    private func isController(_ endpoint: MIDIEndpointRef) -> Bool {
+        let name = Self.name(endpoint)
+        if let endpointName { return name == endpointName }
+        return name.localizedCaseInsensitiveContains("DJ2GO2")
     }
 
     private static func name(_ endpoint: MIDIEndpointRef) -> String {

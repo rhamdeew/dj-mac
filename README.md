@@ -93,6 +93,21 @@ Plug it in at any time. Jogs, faders, pads and LEDs are mapped, and its main and
 
 The mapping was built from published codes for the Touch model. Not every control has been confirmed on real hardware yet.
 
+### Hardware check
+
+Click the controller name in the toolbar to see the last 12 MIDI messages and their actions. The controls remain live. Use two test tracks with disposable cue points and start with output levels low.
+
+| Controls | What to check on the device and in DJ Mac |
+|---|---|
+| Browse and Load | Turn both ways, press for a free deck, then try each Load button. A playing deck should keep its track. |
+| Play, Cue, Sync, headphone cue | Check each deck and its lights. Hold Cue at the cue point and release to return. Check Sync with two beat grids. |
+| Jogs | Turn the rim both ways to nudge. On Touch, hold the top to scratch and release to resume. |
+| Faders and knobs | Sweep both tempo and channel controls, center the crossfader, then check main and headphone levels separately. |
+| Hot cues | Set and recall all four pads on each deck. Hold Pad Mode and press each pad to clear. Check the lights. |
+| Auto and manual loops | Try 1, 2, 4 and 8 beats, then In, Out, toggle and halve. Check loop lights. |
+| Sampler mode | Check Echo, Reverb, Flanger and Key Lock in order, including their lights. |
+| Disconnect | With outputs low, unplug during a Cue preview, then during a scratch. Check release and reconnection each time. |
+
 ## Good to know
 
 - Music files stay where they are. The library is stored in `~/Library/Application Support/DJMac/library.sqlite`.
