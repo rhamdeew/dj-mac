@@ -88,6 +88,28 @@ struct MixTests {
         #expect(cut < flat * 0.05)
     }
 
+    @Test func bassSwapKeepsLowEndThroughTheHandover() async throws {
+        try await load(.a, sine(40))
+        try await load(.b, sine(80))
+        for deck in DeckID.allCases { dj.perform(.play(deck)) }
+        var levels: [Float] = []
+        for tick in 0...10 {
+            // At 120 BPM the last 50 ms tick before the drop can fall at beat 15.95.
+            let moves = MixStyle.bassSwap.moves(at: 14.95 + Double(tick) / 10, of: 32, lead: 0.1)
+            if tick == 10 { #expect(moves.old.low == -1 && moves.new.low == 0) }
+            dj.perform(.setCrossfader(2 * moves.fader - 1))
+            for (deck, channel) in [(DeckID.a, moves.old), (.b, moves.new)] {
+                dj.perform(.setEQ(deck, .low, channel.low))
+                dj.perform(.setEQ(deck, .mid, channel.mid))
+                dj.perform(.setEQ(deck, .high, channel.high))
+            }
+            if tick == 0 { _ = try engine.renderOffline(frames: 4410) }
+            levels.append(rms(try engine.renderOffline(frames: 2205)))
+        }
+        #expect(levels.min()! > 0.75 * levels.first!)
+        #expect(levels.max()! < 1.25 * levels.first!)
+    }
+
     @Test func pauseAndSeekDoNotClick() async throws {
         try await load(.a, sine(100))
         dj.send(.play(.a))

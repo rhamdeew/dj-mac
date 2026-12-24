@@ -401,7 +401,8 @@ public final class AutoMixer {
 
     private func apply(_ transition: Transition, at beat: Double) {
         let style = transition.plan.style, beats = transition.plan.beats, old = transition.from
-        let moves = style.moves(at: beat, of: beats)
+        let lead = Self.lead * transition.beatRate * (1 + dj.deck(transition.to).tempo)
+        let moves = style.moves(at: beat, of: beats, lead: lead)
         dj.perform(.setCrossfader(side(old) * (1 - 2 * moves.fader)))
         for (deck, channel) in [(old, moves.old), (transition.to, moves.new)] {
             for (band, value) in [(EQBand.low, channel.low), (.mid, channel.mid), (.high, channel.high)]

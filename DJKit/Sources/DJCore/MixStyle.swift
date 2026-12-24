@@ -1,3 +1,5 @@
+import Foundation
+
 /// How to get from one track to the next. Every style hands over on the new track's drop.
 public enum MixStyle: String, Codable, Sendable, CaseIterable {
     /// Picks a fitting style, and varies them over a set.
@@ -47,12 +49,11 @@ public enum MixStyle: String, Codable, Sendable, CaseIterable {
     /// - Parameters:
     ///   - beat: beats since the transition started.
     ///   - beats: its length.
-    func moves(at beat: Double, of beats: Double) -> Moves {
+    ///   - lead: beats until the next mixer tick, so the incoming kick opens on time.
+    func moves(at beat: Double, of beats: Double, lead: Double = 0) -> Moves {
         guard beat < beats else { return Moves(fader: 1) }
         /// 0 before `from`, 1 after `to`, both as shares of the transition.
         func ramp(_ from: Double, _ to: Double) -> Double { ((beat / beats - from) / (to - from)).clamped(to: 0...1) }
-        /// One quick turn of the knobs that is complete right on the handover.
-        let swap = (beat - handover * beats + 1).clamped(to: 0...1)
         var moves = Moves()
         switch self {
         case .auto, .cut:
@@ -63,10 +64,15 @@ public enum MixStyle: String, Codable, Sendable, CaseIterable {
             moves.new = .init(low: trade - 1, mid: -0.3 * (1 - ramp(0, 0.5)))
             moves.old = .init(low: -trade, mid: -0.3 * ramp(0.5, 1))
         case .bassSwap:
+            // Trade bass over the last half beat. The EQ cuts 40 dB per knob unit,
+            // so convert equal-power gains back to knob positions.
+            let swap = (1 + 2 * (beat + lead - handover * beats)).clamped(to: 0...1)
+            func low(_ share: Double) -> Double { log10(max(0.01, sin(share * .pi / 2))) / 2 }
             moves.fader = 0.5 * ramp(0, 0.25) + 0.5 * ramp(0.65, 1)
-            moves.new = .init(low: swap - 1, mid: -0.5 * (1 - ramp(0.2, 0.5)), high: -0.6 * (1 - ramp(0, 0.35)))
-            moves.old = .init(low: -swap, mid: -0.5 * ramp(0.5, 0.8), high: -0.6 * ramp(0.6, 0.95))
+            moves.new = .init(low: low(swap), mid: -0.5 * (1 - ramp(0.2, 0.5)), high: -0.6 * (1 - ramp(0, 0.35)))
+            moves.old = .init(low: low(1 - swap), mid: -0.5 * ramp(0.5, 0.8), high: -0.6 * ramp(0.6, 0.95))
         case .filter:
+            let swap = (beat - handover * beats + 1).clamped(to: 0...1)
             moves.fader = 0.5 * ramp(0, 0.4) + 0.5 * ramp(0.75, 1)
             moves.new = .init(low: swap - 1, mid: -0.4 * (1 - ramp(0.2, 0.75)))
             moves.old.filter = 0.75 * ramp(0, 0.75) + 0.2 * ramp(0.75, 1)

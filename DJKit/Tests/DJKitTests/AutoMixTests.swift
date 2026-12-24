@@ -137,12 +137,20 @@ struct AutoMixTests {
             #expect(last.fader == 0 && last.new.low == -1 && last.old == .init())
             for beat in stride(from: 0.1, to: 32, by: 0.1) {
                 let moves = style.moves(at: beat, of: 32)
-                #expect(abs(moves.fader - last.fader) < 0.02 && abs(moves.old.low - last.old.low) < 0.11)
+                #expect(abs(moves.fader - last.fader) < 0.02)
+                if style == .bassSwap {
+                    // Compare gain, since the low knob is logarithmic.
+                    for (a, b) in [(moves.old.low, last.old.low), (moves.new.low, last.new.low)] {
+                        #expect(abs(pow(10, 2 * a) - pow(10, 2 * b)) < 0.32)
+                    }
+                } else {
+                    #expect(abs(moves.old.low - last.old.low) < 0.11)
+                }
                 #expect(abs(moves.old.filter - last.old.filter) < 0.02 && abs(moves.new.mid - last.new.mid) < 0.02)
                 last = moves
             }
             #expect(last.fader > 0.99 && last.new == .init())
-            // Never two basslines at once, and the new one is there on the handover.
+            // Only the new bassline remains at the handover.
             let drop = style.moves(at: 32 * style.handover, of: 32)
             #expect(drop.new.low == 0 && (drop.old.low == -1 || drop.old.filter > 0.7))
         }
