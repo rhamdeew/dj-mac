@@ -26,6 +26,7 @@ public struct DeckState: Sendable, Equatable {
     public var filter = 0.0
     public var effects: Set<Effect> = []
     public var effectAmount = 0.5
+    public var isCued = false
     public var error: String?
 
     public var isLoaded: Bool { duration > 0 }
@@ -41,7 +42,11 @@ public final class DJController {
     public private(set) var decks: [DeckID: DeckState] = [.a: DeckState(), .b: DeckState()]
     public private(set) var crossfader = 0.0
     public private(set) var isFaderStartOn = false
-    public private(set) var outputError: String?
+    public private(set) var outputs = MixEngine.OutputStatus()
+    public private(set) var mainOutput: String?
+    public private(set) var headphoneOutput: String?
+    public private(set) var headphoneMix = 0.5
+    public private(set) var headphoneVolume = 0.7
 
     private struct SyncState: Equatable {
         var leader: DeckID
@@ -76,11 +81,20 @@ public final class DJController {
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
-    public init(engine: MixEngine, library: Library) {
+    @ObservationIgnored private let settings: UserDefaults?
+
+    /// - Parameter settings: where output choices are remembered, if anywhere.
+    public init(engine: MixEngine, library: Library, settings: UserDefaults? = nil) {
+        self.settings = settings
         self.engine = engine
         self.library = library
         for deck in DeckID.allCases { engine.setKeyLock(true, on: deck) }
-        engine.onOutputError = { [weak self] in self?.outputError = $0 }
+        engine.onOutputChange = { [weak self] in self?.outputs = $0 }
+        mainOutput = settings?.string(forKey: "mainOutput")
+        headphoneOutput = settings?.string(forKey: "headphoneOutput")
+        engine.chooseOutputs(main: mainOutput, headphones: headphoneOutput)
+        send(.setHeadphoneMix(settings?.object(forKey: "headphoneMix") as? Double ?? 0.5))
+        send(.setHeadphoneVolume(settings?.object(forKey: "headphoneVolume") as? Double ?? 0.7))
     }
 
     /// Starts audio output and state polling.
@@ -196,6 +210,23 @@ public final class DJController {
             guard value.isFinite else { return }
             decks[deck]!.effectAmount = value.clamped(to: 0...1)
             applyEffects(deck)
+        case let .setHeadphoneCue(deck, on):
+            decks[deck]!.isCued = on
+            engine.setHeadphoneCue(on, on: deck)
+        case let .setHeadphoneMix(value):
+            guard value.isFinite else { return }
+            headphoneMix = value.clamped(to: 0...1)
+            engine.setHeadphoneMix(Float(headphoneMix))
+            settings?.set(headphoneMix, forKey: "headphoneMix")
+        case let .setHeadphoneVolume(value):
+            guard value.isFinite else { return }
+            headphoneVolume = value.clamped(to: 0...1)
+            engine.setHeadphoneVolume(Float(headphoneVolume))
+            settings?.set(headphoneVolume, forKey: "headphoneVolume")
+        case let .setMainOutput(id):
+            chooseOutputs(main: id, headphones: headphoneOutput == id ? nil : headphoneOutput)
+        case let .setHeadphoneOutput(id):
+            chooseOutputs(main: id != nil && mainOutput == id ? nil : mainOutput, headphones: id)
         case let .setCrossfader(value):
             guard value.isFinite else { return }
             crossfader = value.clamped(to: -1...1)
@@ -234,6 +265,14 @@ public final class DJController {
         advanceBlend()
         followTempo()
         keepBeatsAligned()
+    }
+
+    private func chooseOutputs(main: String?, headphones: String?) {
+        mainOutput = main
+        headphoneOutput = headphones
+        settings?.set(main, forKey: "mainOutput")
+        settings?.set(headphones, forKey: "headphoneOutput")
+        engine.chooseOutputs(main: main, headphones: headphones)
     }
 
     private func applyEffects(_ deck: DeckID) {

@@ -16,6 +16,7 @@ public enum Effect: String, CaseIterable, Codable, Sendable {
 
 /// Deck and filter -> EQ -> channel fader -> echo and flanger -> master -> limiter -> output.
 /// Reverb runs beside the last step. Effects come after the fader so they ring out when a deck is faded away.
+/// Headphones hear chosen decks before their fader, blended with the main mix, on a device of their own.
 @MainActor
 public final class MixEngine {
     private struct Channel {
@@ -25,6 +26,7 @@ public final class MixEngine {
         let filter: FilterKernel
         let effects: EffectsKernel
         let reverbSend: AVAudioMixerNode
+        let cueSend: AVAudioMixerNode
         var volume: Float = 1
     }
 
@@ -35,24 +37,45 @@ public final class MixEngine {
     private var channels: [DeckID: Channel] = [:]
     private var crossfader: Float = 0
     private var configObserver: (any NSObjectProtocol)?
+    private let mainSend = AVAudioMixerNode()
+    private let bridge = ClockBridge()
+    let headphones: HeadphoneOutput
+    private var devices: OutputDevices?
+    private var cuedDecks: Set<DeckID> = []
+    private var headphoneMix: Float = 0.5
+    private var mainDeviceID: AudioDeviceID?
     private let isOffline: Bool
 
-    /// Called when audio output fails to (re)start, with nil once it works again.
-    public var onOutputError: ((String?) -> Void)?
+    /// Chosen devices by id. Nil main follows the system default; nil headphones is off.
+    public private(set) var mainChoice: String?
+    public private(set) var headphoneChoice: String?
+
+    public struct OutputStatus: Sendable, Equatable {
+        public var devices: [OutputDevice] = []
+        /// The devices in use right now.
+        public var main: String?
+        public var headphones: String?
+        public var error: String?
+
+        public init(devices: [OutputDevice] = []) { self.devices = devices }
+    }
+
+    /// Called when devices come and go, or output fails or recovers.
+    public var onOutputChange: ((OutputStatus) -> Void)?
 
     /// - Parameter offline: render on demand with `renderOffline` instead of to a device.
     public init(offline: Bool = false) throws {
         isOffline = offline
+        headphones = HeadphoneOutput(bridge: bridge)
         if offline {
             try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
         }
 
         let master = AVAudioMixerNode()
-        let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
-            componentType: kAudioUnitType_Effect,
-            componentSubType: kAudioUnitSubType_PeakLimiter,
-            componentManufacturer: kAudioUnitManufacturer_Apple,
-            componentFlags: 0, componentFlagsMask: 0))
+        let limiter = Self.makeLimiter()
+        let headphoneBus = AVAudioMixerNode()
+        let bridgeNode = KernelUnit.makeNode(bridge)
+        [mainSend, headphoneBus, bridgeNode].forEach(engine.attach)
         engine.attach(master)
         engine.attach(limiter)
         for deck in DeckID.allCases {
@@ -61,14 +84,19 @@ public final class MixEngine {
             let source = Self.makeSource(renderer, filter: filter, format: format)
             let eq = Self.makeEQ()
             let fader = AVAudioMixerNode()
-            let (effectsNode, effects) = EffectsUnit.makeNode()
+            let effects = EffectsKernel(sampleRate: Self.sampleRate)
+            let effectsNode = KernelUnit.makeNode(effects)
+            let cueSend = AVAudioMixerNode()
             let reverbSend = AVAudioMixerNode()
             let reverb = AVAudioUnitReverb()
             reverb.loadFactoryPreset(.largeHall)
             reverb.wetDryMix = 100
-            [source, eq, fader, effectsNode, reverbSend, reverb].forEach(engine.attach)
+            [source, eq, fader, effectsNode, reverbSend, reverb, cueSend].forEach(engine.attach)
             engine.connect(source, to: eq, format: format)
-            engine.connect(eq, to: fader, format: format)
+            engine.connect(eq, to: [
+                AVAudioConnectionPoint(node: fader, bus: 0), AVAudioConnectionPoint(node: cueSend, bus: 0),
+            ], fromBus: 0, format: format)
+            engine.connect(cueSend, to: headphoneBus, fromBus: 0, toBus: headphoneBus.nextAvailableInputBus, format: format)
             engine.connect(fader, to: effectsNode, format: format)
             engine.connect(effectsNode, to: [
                 AVAudioConnectionPoint(node: master, bus: master.nextAvailableInputBus),
@@ -79,17 +107,25 @@ public final class MixEngine {
             // Mixer volumes set before connecting are lost.
             reverbSend.outputVolume = 0
             channels[deck] = Channel(
-                renderer: renderer, eq: eq, fader: fader, filter: filter, effects: effects, reverbSend: reverbSend)
+                renderer: renderer, eq: eq, fader: fader, filter: filter, effects: effects,
+                reverbSend: reverbSend, cueSend: cueSend)
         }
         engine.connect(master, to: limiter, format: format)
-        engine.connect(limiter, to: engine.mainMixerNode, format: format)
+        engine.connect(limiter, to: [
+            AVAudioConnectionPoint(node: engine.mainMixerNode, bus: 0), AVAudioConnectionPoint(node: mainSend, bus: 0),
+        ], fromBus: 0, format: format)
+        engine.connect(mainSend, to: headphoneBus, fromBus: 0, toBus: headphoneBus.nextAvailableInputBus, format: format)
+        engine.connect(headphoneBus, to: bridgeNode, format: format)
+        // Silent, but it must reach the output or the engine would not run it.
+        engine.connect(bridgeNode, to: engine.mainMixerNode, fromBus: 0, toBus: 1, format: format)
         applyGains()
+        applyHeadphoneGains()
 
         // The engine stops itself when the output device changes.
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.start() }
+            MainActor.assumeIsolated { self?.updateOutputs() }
         }
     }
 
@@ -98,14 +134,104 @@ public final class MixEngine {
         engine.stop()
     }
 
+    /// Starts output and keeps it running as devices come and go.
     public func start() {
-        do {
-            if !engine.isRunning { try engine.start() }
-            onOutputError?(nil)
-        } catch {
-            onOutputError?("Audio output failed: \(error.localizedDescription)")
-        }
+        if devices == nil { devices = OutputDevices { [weak self] in self?.updateOutputs() } }
+        updateOutputs()
     }
+
+    // MARK: Outputs
+
+    public func chooseOutputs(main: String?, headphones: String?) {
+        mainChoice = main
+        headphoneChoice = headphones == main ? nil : headphones
+        if devices != nil { updateOutputs() }
+    }
+
+    private func updateOutputs() {
+        var status = OutputStatus(devices: OutputDevices.all())
+        let headphone = status.devices.first { $0.id == headphoneChoice }
+        // macOS often makes headphones the default when they are plugged in. Keep the main mix off them.
+        let others = status.devices.filter { $0 != headphone }
+        let systemDefault = OutputDevices.systemDefault()
+        let main = others.first { $0.id == mainChoice }
+            ?? others.first { $0.deviceID == systemDefault } ?? others.first
+
+        do {
+            guard let main else { throw OutputError.noDevice }
+            try startMain(on: main.deviceID)
+            status.main = main.id
+        } catch {
+            status.error = "Audio output failed: \(error.localizedDescription)"
+        }
+        if let headphone {
+            do {
+                try headphones.start(on: headphone.deviceID)
+                status.headphones = headphone.id
+            } catch {
+                status.error = status.error ?? "Headphones failed: \(error.localizedDescription)"
+            }
+        } else {
+            headphones.stop()
+        }
+        onOutputChange?(status)
+    }
+
+    private enum OutputError: LocalizedError {
+        case noDevice
+        var errorDescription: String? { "no output device found." }
+    }
+
+    private func startMain(on deviceID: AudioDeviceID) throws {
+        if engine.isRunning, mainDeviceID == deviceID { return }
+        engine.stop()
+        if engine.outputNode.auAudioUnit.deviceID != deviceID {
+            try engine.outputNode.auAudioUnit.setDeviceID(deviceID)
+        }
+        // The new device may run at another sample rate.
+        let hardware = engine.outputNode.outputFormat(forBus: 0)
+        engine.disconnectNodeOutput(engine.mainMixerNode)
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: AVAudioFormat(
+            standardFormatWithSampleRate: hardware.sampleRate > 0 ? hardware.sampleRate : Self.sampleRate, channels: 2))
+        try engine.start()
+        mainDeviceID = deviceID
+    }
+
+    /// Lets the headphones hear a deck regardless of its volume and the crossfader.
+    public func setHeadphoneCue(_ on: Bool, on deck: DeckID) {
+        if on { cuedDecks.insert(deck) } else { cuedDecks.remove(deck) }
+        applyHeadphoneGains()
+    }
+
+    /// - Parameter value: 0 (only cued decks) ... 0.5 (both) ... 1 (only the main mix)
+    public func setHeadphoneMix(_ value: Float) {
+        headphoneMix = value
+        applyHeadphoneGains()
+    }
+
+    /// - Parameter value: 0...1
+    public func setHeadphoneVolume(_ value: Float) { headphones.volume = value * value }
+
+    private func applyHeadphoneGains() {
+        for (deck, channel) in channels {
+            channel.cueSend.outputVolume = cuedDecks.contains(deck) ? min(2 - 2 * headphoneMix, 1) : 0
+        }
+        mainSend.outputVolume = min(2 * headphoneMix, 1)
+    }
+
+    /// Reads the headphone mix without a device, for tests.
+    func readHeadphonesOffline(frames: Int) -> [Float] {
+        let left = UnsafeMutablePointer<Float>.allocate(capacity: frames)
+        let right = UnsafeMutablePointer<Float>.allocate(capacity: frames)
+        defer {
+            left.deallocate()
+            right.deallocate()
+        }
+        bridge.read(left, right, count: frames, ratio: 1)
+        return Array(UnsafeBufferPointer(start: left, count: frames))
+    }
+
+    var headphoneDropouts: Int { bridge.dropouts.load(ordering: .relaxed) }
 
     // MARK: Decks
 
@@ -229,6 +355,12 @@ public final class MixEngine {
             filter.process(left, right, count: Int(frameCount))
             return noErr
         }
+    }
+
+    static func makeLimiter() -> AVAudioUnitEffect {
+        AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+            componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
+            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
     }
 
     private static func makeEQ() -> AVAudioUnitEQ {

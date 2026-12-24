@@ -8,7 +8,7 @@ struct MixView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if let error = dj.outputError {
+            if let error = dj.outputs.error {
                 Label(error, systemImage: "speaker.slash.fill").foregroundStyle(.red)
             }
             ParallelWaveforms(dj: dj).frame(height: 150)
@@ -69,6 +69,21 @@ struct MixView: View {
                  help: "Left keeps only the bass, right keeps only the treble.") {
                 dj.send(.setFilter(id, $0))
             }
+            Button { dj.send(.setHeadphoneCue(id, !deck.isCued)) } label: {
+                Image(systemName: "headphones").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(deck.isCued ? .black : id.color)
+                    .frame(width: 40, height: 22)
+                    .background(deck.isCued ? id.color : Theme.groove, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(id.color, lineWidth: 1.5))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(dj.outputs.headphones == nil)
+            .opacity(dj.outputs.headphones == nil ? 0.4 : 1)
+            .accessibilityLabel("Headphone cue \(id.label)")
+            .accessibilityAddTraits(deck.isCued ? .isSelected : [])
+            .help(dj.outputs.headphones == nil
+                ? "Choose a headphone output in the toolbar first" : "Hear deck \(id.label) in the headphones")
             Fader(name: "Volume \(id.label)", value: deck.volume, range: 0...1, reset: 1, tint: id.color) {
                 dj.send(.setVolume(id, $0))
             }

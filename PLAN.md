@@ -2,7 +2,7 @@
 
 1. [x] **Two decks**: load, play, seek, tempo, volume, 3-band EQ, crossfader
 2. [x] **Library**: import files and folders, search, BPM detection and correction
-3. [ ] **Performance features**
+3. [x] **Performance features**
    - [x] Parallel scrolling waveforms with beat lines
    - [x] On-screen jogs: scratch and nudge
    - [x] Sync: match tempo and beat position to the deck being heard
@@ -11,7 +11,7 @@
    - [x] Cue points (saved per track) and beat loops
    - [x] Fader start: moving the crossfader toward a stopped deck starts it (toggle, off by default)
    - [x] Effects: filter, echo, reverb, flanger
-   - [ ] Two outputs: main mix and headphones on separate devices (e.g. Mac speakers + earphones)
+   - [x] Two outputs: main mix and headphones on separate devices (e.g. Mac speakers + earphones)
      - Pick a device for each; keep playing if one is unplugged
      - Cue button per deck to preview it in the headphones, plus headphone volume and cue/main blend
      - Keep the two devices in time (each has its own clock); Bluetooth headphones will lag

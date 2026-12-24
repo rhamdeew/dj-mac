@@ -44,6 +44,16 @@ public enum DJCommand: Codable, Sendable, Equatable {
     case setEffect(DeckID, Effect, Bool)
     /// 0...1. Strength of all effects on the deck.
     case setEffectAmount(DeckID, Double)
+    /// Hear a deck in the headphones before the audience does.
+    case setHeadphoneCue(DeckID, Bool)
+    /// 0 (only cued decks) ... 1 (only the main mix)
+    case setHeadphoneMix(Double)
+    /// 0...1
+    case setHeadphoneVolume(Double)
+    /// Device id, or nil to follow the system default.
+    case setMainOutput(String?)
+    /// Device id, or nil for no headphones.
+    case setHeadphoneOutput(String?)
     /// -1 (deck A) ... 1 (deck B)
     case setCrossfader(Double)
     /// When on, moving the crossfader toward a stopped deck starts it, if the other one is playing.

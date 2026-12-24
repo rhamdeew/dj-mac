@@ -12,7 +12,7 @@ struct DJMacApp: App {
         do {
             // `-libraryPath /tmp/test.sqlite` runs against a separate library.
             let library = try UserDefaults.standard.string(forKey: "libraryPath").map(Library.init(path:)) ?? .standard()
-            _dj = State(initialValue: DJController(engine: try MixEngine(), library: library))
+            _dj = State(initialValue: DJController(engine: try MixEngine(), library: library, settings: .standard))
         } catch {
             _startupError = State(initialValue: error.localizedDescription)
         }
@@ -22,7 +22,7 @@ struct DJMacApp: App {
         Window("DJ Mac", id: "main") {
             Group {
                 if let dj {
-                    MixView(dj: dj).onAppear {
+                    MixView(dj: dj).toolbar { OutputToolbar(dj: dj) }.onAppear {
                         dj.start()
                         loadFromArguments(dj)
                     }
