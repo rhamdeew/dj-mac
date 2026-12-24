@@ -105,6 +105,7 @@ public final class DJController {
     @ObservationIgnored private var scratching: Set<DeckID> = []
     @ObservationIgnored private var taps: [DeckID: [ContinuousClock.Instant]] = [:]
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var checkedStemCache: Set<DeckID> = []
     private let stemCache: StemCache
     @ObservationIgnored private var separations: [DeckID: UUID] = [:]
     // Keep cancelled jobs until their subprocess exits and their scratch files are gone.
@@ -706,6 +707,7 @@ public final class DJController {
         guard enabled != stemsEnabled else { return }
         stemsEnabled = enabled
         guard !enabled else { return }
+        checkedStemCache.removeAll()
         for deck in DeckID.allCases {
             cancelSeparation(deck)
             decks[deck]!.separationError = nil
@@ -716,14 +718,27 @@ public final class DJController {
 
     /// Preparation alone does not change the sound or take over an agent mix.
     public func separateStems(_ deck: DeckID) {
+        prepareStems(deck, cacheOnly: false)
+    }
+
+    func useCachedStems(_ deck: DeckID) {
+        guard !checkedStemCache.contains(deck) else { return }
+        prepareStems(deck, cacheOnly: true)
+    }
+
+    private func prepareStems(_ deck: DeckID, cacheOnly: Bool) {
         let state = self.deck(deck)
         guard stemsEnabled, !state.isLoading, !state.isSeparating, state.stemGains.isEmpty,
               let source = engine.source(on: deck) else { return }
+        checkedStemCache.insert(deck)
         decks[deck]!.isSeparating = true
         decks[deck]!.separationError = nil
         let id = UUID()
         separations[deck] = id
-        let work = Task.detached(priority: .utility) { [stemCache] in try await source.separatingStems(cache: stemCache) }
+        let work = Task.detached(priority: .utility) { [stemCache] () throws -> LoadedTrack? in
+            if cacheOnly { return try source.cachedStems(in: stemCache) }
+            return try await source.separatingStems(cache: stemCache)
+        }
         stemJobs[id] = Task { [weak self] in
             let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
             guard let self else { return }
@@ -733,11 +748,11 @@ public final class DJController {
             self.decks[deck]!.isSeparating = false
             switch result {
             case .success(let track):
-                if self.engine.installStems(track, on: deck) {
+                if let track, self.engine.installStems(track, on: deck) {
                     self.decks[deck]!.stemGains = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
                 }
             case .failure(let error):
-                self.decks[deck]!.separationError = error.localizedDescription
+                if !cacheOnly { self.decks[deck]!.separationError = error.localizedDescription }
             }
         }
     }
@@ -776,6 +791,7 @@ public final class DJController {
                     try await Task.sleep(for: .milliseconds(40))
                 }
                 engine.setTrack(track, on: deck)
+                checkedStemCache.remove(deck)
                 decks[deck]!.stemGains = [:]
                 taps[deck] = nil
                 previewing.remove(deck)

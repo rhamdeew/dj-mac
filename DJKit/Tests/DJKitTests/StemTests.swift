@@ -75,6 +75,40 @@ struct StemTests {
         #expect(abs(l.max()! - 0.2) < 0.0001)
     }
 
+    @Test func automixChecksCacheOncePerLoadAndOnlyWhenEnabled() async throws {
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let cache = StemCache(directory: cacheRoot)
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try MixEngine(offline: true)
+        let library = try Library(path: ":memory:")
+        let dj = DJController(engine: engine, library: library, stemCache: cache)
+        await library.importFiles([url])
+        await library.waitForAnalysis()
+        let id = try #require(library.track(at: url)?.id)
+        try dj.autoMixer.add(MixStep(trackID: id))
+        try dj.autoMixer.add(MixStep(trackID: id))
+        dj.refresh()
+        await dj.waitForLoad(.a)
+        dj.refresh()
+        #expect(!dj.hasPendingStemJobs)
+        dj.setStemsEnabled(true)
+        dj.refresh()
+        await dj.waitForSeparation(.a)
+        #expect(dj.deck(.a).stemGains.isEmpty && dj.deck(.a).separationError == nil)
+        #expect(!FileManager.default.fileExists(atPath: cacheRoot.path))
+        await dj.waitForLoad(.b)
+        let source = try #require(engine.source(on: .b))
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        try Data(count: source.header.pointee.frames * 24).write(to: cache.file(for: source))
+        dj.refresh()
+        await dj.waitForSeparation(.b)
+        #expect(dj.deck(.b).stemGains[.vocals] == 1)
+        #expect(!dj.hasPendingStemJobs && dj.deck(.a).stemGains.isEmpty)
+        #expect(dj.autoMixer.control == .mixing)
+        await dj.shutdownStems()
+    }
+
     @Test func cachedStemsLoadWithoutRunningTheWorker() async throws {
         defer { try? FileManager.default.removeItem(at: cacheRoot) }
         let cache = StemCache(directory: cacheRoot)

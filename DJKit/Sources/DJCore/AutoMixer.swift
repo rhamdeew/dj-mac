@@ -246,6 +246,9 @@ public final class AutoMixer {
     func tick() {
         guard control == .mixing else { return }
         if let transition { return advance(transition) }
+        if dj.stemsEnabled, !queue.isEmpty {
+            for deck in DeckID.allCases where dj.deck(deck).isPlaying { dj.useCachedStems(deck) }
+        }
         let playing = DeckID.allCases.filter { dj.deck($0).isPlaying }
         if playing.count == 1 { updateAccent(on: playing[0]) } else { endAccent() }
         guard let step = queue.first else {
@@ -255,6 +258,7 @@ public final class AutoMixer {
         guard playing.count < 2 else { return } // the user was mixing: wait until one track ends
         let old = playing.first
         guard let new = prepare(step, beside: old) else { return }
+        if dj.stemsEnabled { dj.useCachedStems(new) }
         guard let old else { return startFirst(step, on: new) }
 
         if dj.deck(old).loop != nil { dj.perform(.toggleLoop(old)) } // would never reach the transition

@@ -56,6 +56,13 @@ extension LoadedTrack {
         return root.appending(path: ".build/stems/bin/python")
     }
 
+    /// Cache-only lookup for live sets. A miss must never start the separator.
+    public func cachedStems(in cache: StemCache) throws -> LoadedTrack? {
+        let file = try cache.file(for: self)
+        guard let stems = try cache.read(file, frames: header.pointee.frames) else { return nil }
+        return LoadedTrack(original: self, stems: stems)
+    }
+
     /// The caller runs this off the main actor. No audio leaves the machine.
     public func separatingStems(cache: StemCache = .standard) async throws -> LoadedTrack {
         let file = try cache.file(for: self)

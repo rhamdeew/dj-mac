@@ -136,3 +136,5 @@ DerivedData/Build/Products/Release/DJMac.app/Contents/MacOS/DJMac -libraryPath /
 ```
 
 See [PLAN.md](PLAN.md) for the roadmap.
+
+With **Stems** enabled, automix looks for cached parts in the background as it prepares a transition. A cache miss keeps the original mix playing. Only **Prepare stems** starts separation.

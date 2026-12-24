@@ -51,3 +51,9 @@ Later: streaming services, Serato/djay import, more than two decks.
    - Stems starts off each launch. Enable it beside REC, then prepare the loaded track locally with Demucs on either deck.
    - Click to mute, drag vertically to adjust level, or right-click to solo or restore all parts.
    - [x] Cache completed stems across sessions, stop workers on quit and clean up interrupted jobs.
+
+## Phase 3
+
+1. [x] Reuse cached stems during automix when Stems is enabled. Never run separation automatically.
+2. [ ] Reduce overlapping vocals during beat-matched transitions.
+3. [ ] Infer eight-bar phrase boundaries from recurring bass changes, with a grid fallback.
