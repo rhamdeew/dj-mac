@@ -69,6 +69,23 @@ struct AutoMixTests {
         #expect(dj.deck(.a).volume == 1)
     }
 
+    @Test func historyPersistsAndReplayIsAtomic() async throws {
+        let a = try await track(bpm: 120), b = try await track(bpm: 120)
+        try mixer.add(MixStep(trackID: a))
+        try mixer.add(MixStep(trackID: b, style: .bassSwap, beats: 8, startAt: 4))
+        try await run(upTo: 10) { mixer.played.count == 2 }
+        let next = DJController(engine: try MixEngine(offline: true), library: library)
+        let saved = try #require(next.autoMixer.history.first)
+        #expect(saved.steps.map(\.trackID) == [a, b])
+        #expect(saved.steps.last?.style == .bassSwap && saved.steps.last?.startAt == 4)
+        try next.autoMixer.replay(saved)
+        #expect(next.autoMixer.queue.map(\.trackID) == [a, b])
+        try next.autoMixer.stop()
+        library.remove([b])
+        #expect(throws: AutoMixer.Problem.self) { try next.autoMixer.replay(saved) }
+        #expect(next.autoMixer.queue.isEmpty && next.autoMixer.control == .idle)
+    }
+
     @Test func playsASetUnattended() async throws {
         var ids: [Track.ID] = []
         for bpm in [120.0, 124, 122, 121, 90, 60] { ids.append(try await track(bpm: bpm, firstBeat: 0.1)) }

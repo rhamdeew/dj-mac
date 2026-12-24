@@ -9,6 +9,7 @@ struct LibraryView: View {
     let dj: DJController
     @FocusState.Binding var isTyping: Bool
 
+    @State private var showHistory = false
     @State private var playlist = SmartPlaylist.all
     @State private var query = ""
     @State private var order = [KeyPathComparator(\Track.artist, comparator: .localizedStandard)]
@@ -106,6 +107,9 @@ struct LibraryView: View {
             } else {
                 Text("\(count) tracks").foregroundStyle(.secondary)
             }
+            Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
+                .help("Mix history").accessibilityLabel("Mix history")
+                .popover(isPresented: $showHistory) { MixHistoryView(dj: dj) }
             Button("Import…") { isImporting = true }
         }
         .padding(12)

@@ -47,6 +47,7 @@ final class LibraryStore {
                 PRIMARY KEY (track_id, slot)
             )
             """)
+        try run("CREATE TABLE IF NOT EXISTS mix_history (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
         // Libraries from before beat grids: add the column and analyze every track again.
         var columns: Set<String> = []
         try run("SELECT name FROM pragma_table_info('tracks')") { columns.insert(String(cString: sqlite3_column_text($0, 0))) }
@@ -72,6 +73,16 @@ final class LibraryStore {
     }
 
     deinit { sqlite3_close(db) }
+
+    func history() throws -> String? {
+        var value: String?
+        try run("SELECT payload FROM mix_history WHERE id = 1") { value = String(cString: sqlite3_column_text($0, 0)) }
+        return value
+    }
+
+    func saveHistory(_ payload: String) throws {
+        try run("INSERT OR REPLACE INTO mix_history (id, payload) VALUES (1, ?)", [.text(payload)])
+    }
 
     func all() throws -> [Track] {
         var cues: [Track.ID: [Int: Double]] = [:]

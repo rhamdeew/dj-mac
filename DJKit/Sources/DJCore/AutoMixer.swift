@@ -4,7 +4,7 @@ import Foundation
 import Observation
 
 /// One track of a planned set, and how to get into it.
-public struct MixStep: Identifiable, Sendable, Equatable {
+public struct MixStep: Identifiable, Sendable, Equatable, Codable {
     public internal(set) var id = 0
     public let trackID: Track.ID
     public let style: MixStyle
@@ -137,7 +137,59 @@ public final class AutoMixer {
     /// Act this many seconds early, since ticks are 50 ms apart and a late start would clip the kick.
     private static let lead = 0.05
 
-    init(dj: DJController) { self.dj = dj }
+    public struct SavedMix: Identifiable, Codable, Sendable {
+        public let id: UUID
+        public let date: Date
+        public fileprivate(set) var steps: [MixStep]
+    }
+
+    public private(set) var history: [SavedMix] = []
+    private var currentMix: UUID?
+
+    init(dj: DJController) {
+        self.dj = dj
+        do {
+            if let json = try dj.library.mixHistory() {
+                history = try JSONDecoder().decode([SavedMix].self, from: Data(json.utf8))
+            }
+        } catch { lastProblem = error.localizedDescription }
+    }
+
+    private func remember(_ step: MixStep, entry: Double, plan: Plan? = nil) {
+        if currentMix == nil || history.first?.id != currentMix {
+            let mix = SavedMix(id: UUID(), date: Date(), steps: [])
+            currentMix = mix.id
+            history.insert(mix, at: 0)
+            history = Array(history.prefix(30))
+        }
+        let style = plan?.style ?? .auto
+        history[0].steps.append(MixStep(trackID: step.trackID, style: style,
+            beats: plan.map { Int($0.beats) }, startAt: plan?.start, entryAt: entry,
+            playSeconds: step.playSeconds))
+        do {
+            let data = try JSONEncoder().encode(history)
+            dj.library.saveMixHistory(String(decoding: data, as: UTF8.self))
+        } catch { lastProblem = error.localizedDescription }
+    }
+
+    public func replay(_ mix: SavedMix) throws {
+        try requireControl()
+        guard queue.isEmpty, transition == nil, audibleDeck == nil else {
+            throw Problem("Finish the current set before replaying another.")
+        }
+        let previous = control
+        do {
+            for step in mix.steps {
+                guard let track = dj.library.track(step.trackID), FileManager.default.isReadableFile(atPath: track.url.path)
+                else { throw Problem("A track in this set is unavailable.") }
+                try add(step)
+            }
+        } catch {
+            dropQueue()
+            control = previous
+            throw error
+        }
+    }
 
     public var isInTransition: Bool { transition != nil }
 
@@ -187,6 +239,7 @@ public final class AutoMixer {
         dropQueue()
         transition = nil
         for deck in DeckID.allCases { dj.perform(.pause(deck)) }
+        currentMix = nil
         control = .idle
     }
 
@@ -255,7 +308,7 @@ public final class AutoMixer {
         let playing = DeckID.allCases.filter { dj.deck($0).isPlaying }
         if playing.count == 1 { updateAccent(on: playing[0]) } else { endAccent() }
         guard let step = queue.first else {
-            if playing.isEmpty { control = .idle }
+            if playing.isEmpty { currentMix = nil; control = .idle }
             return
         }
         guard playing.count < 2 else { return } // the user was mixing: wait until one track ends
@@ -393,6 +446,8 @@ public final class AutoMixer {
         let entry = step.entryAt ?? max(map.peak - 32 * 60 / (dj.trackBPM(deck) ?? 120), map.firstBar)
         dj.perform(.seek(deck, entry))
         dj.perform(.play(deck))
+        currentMix = nil
+        remember(step, entry: entry)
         floor = (deck, entry, step.playSeconds ?? Self.usualPlayTime, map.phraseStart)
         took(step)
         changes += 1
@@ -477,6 +532,7 @@ public final class AutoMixer {
             isNewRunning: plan.style.matchesBeats)
         apply(transition, at: 0)
         if transition.isNewRunning { dj.perform(.play(new)) }
+        remember(step, entry: plan.entry, plan: plan)
         floor = (new, plan.landing, step.playSeconds ?? Self.usualPlayTime, plan.phraseStart)
         lastStyle = plan.style
         took(step)

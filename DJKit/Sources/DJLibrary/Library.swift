@@ -42,6 +42,9 @@ public final class Library {
         return try Library(path: folder.appending(path: "library.sqlite").path)
     }
 
+    public func mixHistory() throws -> String? { try store.history() }
+    public func saveMixHistory(_ json: String) { attempt { try store.saveHistory(json) } }
+
     // MARK: Lookup
 
     public func track(_ id: Track.ID) -> Track? { indexByID[id].map { tracks[$0] } }
