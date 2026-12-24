@@ -38,7 +38,7 @@ Play the best part, not the whole song. The app counts from where a track takes 
 | Mood | `play_seconds` |
 |---|---|
 | Party, high energy, short set | 45-75 |
-| Normal set | 90 (default) |
+| Normal set | Omit for the app preference (initially 90) |
 | Warm-up, deep or progressive, background | 150-240 |
 
 Vary it: give a big track longer and a filler less.

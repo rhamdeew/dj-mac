@@ -69,6 +69,23 @@ struct AutoMixTests {
         #expect(dj.deck(.a).volume == 1)
     }
 
+    @Test func preferencesSurviveRelaunchButStemsRemainOff() throws {
+        let suite = "DJMacTests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = DJController(engine: engine, library: library, settings: defaults)
+        first.setDefaultPlaySeconds(60)
+        first.setDefaultPlaySeconds(0)
+        first.setAccentStrength(0.35)
+        first.setAutoEffects(false)
+        first.setStemCacheLimit(8)
+        first.setStemsEnabled(true)
+        let next = DJController(engine: try MixEngine(offline: true), library: library, settings: defaults)
+        #expect(next.defaultPlaySeconds == 60 && next.accentStrength == 0.35)
+        #expect(!next.autoEffects && !next.stemsEnabled)
+        #expect(next.stemCache.byteLimit == 8 << 30)
+    }
+
     @Test func historyPersistsAndReplayIsAtomic() async throws {
         let a = try await track(bpm: 120), b = try await track(bpm: 120)
         try mixer.add(MixStep(trackID: a))
@@ -433,6 +450,11 @@ struct AutoMixTests {
         }
         #expect(try await ask("search_library") { $0.min_bpm = 119 }.text.contains(#""track_id":\#(id)"#))
         #expect(try await ask("search_library") { $0.min_bpm = 121 }.text.contains(#""total":0"#))
+        let energy = try #require(library.track(id)?.energy)
+        let match = try await ask("search_library") { $0.min_energy = energy; $0.max_energy = energy }
+        #expect(match.text.contains(#""energy":\#(energy)"#))
+        let invalid = try await ask("search_library") { $0.min_energy = 11 }
+        #expect(invalid.isError)
         let details = try await ask("get_track") { $0.track_id = id }
         #expect(details.text.contains("sections_32_beats"))
         #expect(details.text.contains("phrase_start"))

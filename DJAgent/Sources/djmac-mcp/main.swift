@@ -21,7 +21,7 @@ let tools = [
     Tool(
         name: "search_library",
         description: """
-        Finds tracks by title, artist, album, BPM and harmonic compatibility. Results include key and camelot when known. \
+        Finds tracks by title, artist, album, BPM and harmonic compatibility. Results include key, camelot, genre and energy (1–10) when known. \
         For a long blend, try compatible_with using the last planned track ID and a close BPM range. If no match fits, \
         retry without compatible_with and use echo or cut for distant keys.
         """,
@@ -54,7 +54,7 @@ let tools = [
                 loop, then the drop. blend: slow fade. echo: old track echoes away under the drop. cut: instant.
                 """,
             ],
-            "play_seconds": number("About how long THIS track plays before the next takes over. Default 90"),
+            "play_seconds": number("About how long THIS track plays before the next takes over. Defaults to the app setting, initially 90"),
             "beats": integer("Transition length, 4 to 128. Default 32; 16 for loop_roll, 8 for echo"),
             "start_at": number("Seconds into the PREVIOUS track where the transition starts. Overrides its play_seconds"),
             "entry_at": number("Seconds into THIS track where it comes in. Default: so that its drop lands on the handover"),

@@ -60,7 +60,7 @@ When both tracks have stems, automix compares the vocal levels during beat-match
 
 Preparing stems leaves automix running. Changing a stem level takes over the mix. Switching **Stems** off cancels preparation on both decks, restores the original mix and releases the parts from memory. Loading a new track also releases that deck's parts. The original file stays untouched.
 
-**Prepare stems** checks the decoded audio against completed results in `~/Library/Caches/DJMac/Stems`. The same audio can be reused on either deck and after relaunch. The cache holds up to 4 GiB, about 64 MB per minute at 44.1 kHz. Older, less recently used results are evicted first. macOS may also clear cached files. Quitting cancels unfinished work and removes scratch files. The next launch cleans up abandoned jobs after a crash.
+**Prepare stems** checks the decoded audio against completed results in `~/Library/Caches/DJMac/Stems`. The same audio can be reused on either deck and after relaunch. The cache defaults to 4 GiB, about 64 MB per minute at 44.1 kHz. Older, less recently used results are evicted first. macOS may also clear cached files. Quitting cancels unfinished work and removes scratch files. The next launch cleans up abandoned jobs after a crash.
 
 ### One-time setup for a new checkout
 
@@ -90,6 +90,15 @@ Claude Code picks up `.mcp.json` and the `dj-mix` skill from this folder.
 Touch any deck or mixer control to take over. Press **Let Agent Mix** to hand the mix back.
 
 Transition styles are `auto`, `bass_swap`, `filter`, `loop_roll`, `blend`, `echo` and `cut`.
+
+## Library and set planning
+
+- **All tracks** opens smart playlists by 10 BPM range, Camelot code, genre tag or energy score. Search narrows the current group.
+- **Energy** is a 1–10 estimate based on rhythmic attacks, sustained level and tempo. Use `min_energy` and `max_energy` in MCP library searches. Tracks without scores are skipped when either filter is set.
+- Existing libraries are analyzed in the background on first launch after upgrading. Legacy Cyrillic titles are corrected when the filename confirms the decoded text. Music files stay unchanged.
+- Enable **Stems**, select tracks and right-click **Prepare Stems**. The batch works through the selection one track at a time. Cancel stops unfinished work. Hover over the failure count for details.
+- The **clock** opens the last 30 agent sets in this library. Replay uses saved track order, styles and timing with the current beat grids and settings. It requires idle decks and every source file. To hear an exact performance again, use REC while mixing.
+- Open **Settings** with Command-comma or the library gear. Choose outputs, adjust the default play time and automatic effects, or manage the stem cache. The default is 90 seconds per track. An explicit agent duration takes priority.
 
 ## Numark DJ2GO2
 

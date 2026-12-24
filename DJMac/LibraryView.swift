@@ -110,6 +110,8 @@ struct LibraryView: View {
             Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
                 .help("Mix history").accessibilityLabel("Mix history")
                 .popover(isPresented: $showHistory) { MixHistoryView(dj: dj) }
+            SettingsLink { Image(systemName: "gearshape") }
+                .help("Settings").accessibilityLabel("Settings")
             Button("Import…") { isImporting = true }
         }
         .padding(12)
@@ -196,7 +198,7 @@ struct LibraryView: View {
         }
         if !tracks.isEmpty {
             if dj.stemsEnabled {
-                Button("Prepare Stems for \(tracks.count) Track(s)") { dj.prepareBatch(ids) }
+                Button(tracks.count == 1 ? "Prepare Stems" : "Prepare Stems for \(tracks.count) Tracks") { dj.prepareBatch(ids) }
                     .disabled(dj.batchTrack != nil)
                 Divider()
             }

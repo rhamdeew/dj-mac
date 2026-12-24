@@ -107,6 +107,9 @@ public final class DJController {
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var vocals: [DeckID: VocalActivity] = [:]
     @ObservationIgnored private var checkedStemCache: Set<DeckID> = []
+    public private(set) var defaultPlaySeconds = AutoMixer.usualPlayTime
+    public private(set) var autoEffects = true
+    public private(set) var accentStrength = 1.0
     public private(set) var stemCache: StemCache
     public private(set) var batchDone = 0
     public private(set) var batchTotal = 0
@@ -115,7 +118,7 @@ public final class DJController {
     private var batchID: UUID?
     @ObservationIgnored private var separations: [DeckID: UUID] = [:]
     // Keep cancelled jobs until their subprocess exits and their scratch files are gone.
-    @ObservationIgnored private var stemJobs: [UUID: Task<Void, Never>] = [:]
+    private var stemJobs: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
     /// Selected rows of the library list.
@@ -129,9 +132,17 @@ public final class DJController {
 
     /// - Parameter settings: where output choices are remembered, if anywhere.
     public init(engine: MixEngine, library: Library, settings: UserDefaults? = nil, stemCache: StemCache = .standard) {
-        self.stemCache = stemCache
+        let limit = settings?.integer(forKey: "stemCacheGiB") ?? 0
+        self.stemCache = [1, 2, 4, 8, 16].contains(limit) ? stemCache.limited(to: limit << 30) : stemCache
         self.settings = settings
         self.engine = engine
+        if let value = settings?.double(forKey: "defaultPlaySeconds"), (15...3600).contains(value) {
+            defaultPlaySeconds = value
+        }
+        autoEffects = settings?.object(forKey: "autoEffects") as? Bool ?? true
+        if let value = settings?.object(forKey: "accentStrength") as? Double, (0.1...1).contains(value) {
+            accentStrength = value
+        }
         self.library = library
         for deck in DeckID.allCases { engine.setKeyLock(true, on: deck) }
         engine.onOutputChange = { [weak self] in self?.outputs = $0 }
@@ -141,6 +152,29 @@ public final class DJController {
         send(.setMainVolume(settings?.object(forKey: "mainVolume") as? Double ?? 1))
         send(.setHeadphoneMix(settings?.object(forKey: "headphoneMix") as? Double ?? 0.5))
         send(.setHeadphoneVolume(settings?.object(forKey: "headphoneVolume") as? Double ?? 0.7))
+    }
+
+    public func setDefaultPlaySeconds(_ value: Double) {
+        guard (15...3600).contains(value) else { return }
+        defaultPlaySeconds = value
+        settings?.set(value, forKey: "defaultPlaySeconds")
+    }
+
+    public func setAutoEffects(_ enabled: Bool) {
+        autoEffects = enabled
+        settings?.set(enabled, forKey: "autoEffects")
+    }
+
+    public func setAccentStrength(_ value: Double) {
+        guard (0.1...1).contains(value) else { return }
+        accentStrength = value
+        settings?.set(value, forKey: "accentStrength")
+    }
+
+    public func setStemCacheLimit(_ gib: Int) {
+        guard [1, 2, 4, 8, 16].contains(gib), !hasPendingStemJobs else { return }
+        stemCache = stemCache.limited(to: gib << 30)
+        settings?.set(gib, forKey: "stemCacheGiB")
     }
 
     /// Starts audio output and state polling.

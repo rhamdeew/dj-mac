@@ -65,4 +65,4 @@ Later: streaming services, Serato/djay import, more than two decks.
 3. [x] Smart playlists by tempo, key, genre and energy.
 4. [x] Batch stem preparation with progress and cache management.
 5. [x] Save and replay agent sets.
-6. [ ] Settings for audio, automix, effects and storage.
+6. [x] Settings for audio, automix, effects and storage.

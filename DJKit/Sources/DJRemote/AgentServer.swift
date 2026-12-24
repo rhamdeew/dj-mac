@@ -118,7 +118,7 @@ public final class AgentServer {
             },
             queue: mixer.queue.map {
                 State.Step(track: dj.library.track($0.trackID).map(TrackInfo.init), style: $0.style.rawValue, beats: $0.beats,
-                    play_seconds: $0.playSeconds ?? AutoMixer.usualPlayTime)
+                    play_seconds: $0.playSeconds ?? dj.defaultPlaySeconds)
             },
             in_transition: mixer.isInTransition,
             next_transition_in_seconds: mixer.nextStart.flatMap { start in

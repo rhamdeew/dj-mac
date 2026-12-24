@@ -6,7 +6,11 @@ import Foundation
 public struct StemCache: Sendable {
     public static let standard = StemCache(directory: URL.cachesDirectory.appending(path: "DJMac/Stems"))
     let directory: URL
-    let byteLimit: Int
+    public let byteLimit: Int
+
+    public func limited(to bytes: Int) -> StemCache {
+        StemCache(directory: directory, byteLimit: bytes)
+    }
 
     public init(directory: URL, byteLimit: Int = 4 * 1024 * 1024 * 1024) {
         self.directory = directory

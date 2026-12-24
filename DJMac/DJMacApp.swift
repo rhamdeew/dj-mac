@@ -59,6 +59,9 @@ struct DJMacApp: App {
             .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1160, height: 940)
+        Settings {
+            if let dj { DJSettings(dj: dj) }
+        }
     }
 
     /// Mixing by hand works without it, so a failure is only logged.

@@ -14,7 +14,7 @@ public struct MixStep: Identifiable, Sendable, Equatable, Codable {
     public let startAt: Double?
     /// Seconds into the new track. Nil lines its drop up with the handover.
     public let entryAt: Double?
-    /// About how long this track plays before the next one takes over. Nil: `AutoMixer.usualPlayTime`.
+    /// About how long this track plays before the next one takes over. Nil uses the app preference.
     public let playSeconds: Double?
 
     public init(
@@ -165,7 +165,7 @@ public final class AutoMixer {
         let style = plan?.style ?? .auto
         history[0].steps.append(MixStep(trackID: step.trackID, style: style,
             beats: plan.map { Int($0.beats) }, startAt: plan?.start, entryAt: entry,
-            playSeconds: step.playSeconds))
+            playSeconds: step.playSeconds ?? dj.defaultPlaySeconds))
         do {
             let data = try JSONEncoder().encode(history)
             dj.library.saveMixHistory(String(decoding: data, as: UTF8.self))
@@ -306,7 +306,7 @@ public final class AutoMixer {
             for deck in DeckID.allCases where dj.deck(deck).isPlaying { dj.useCachedStems(deck) }
         }
         let playing = DeckID.allCases.filter { dj.deck($0).isPlaying }
-        if playing.count == 1 { updateAccent(on: playing[0]) } else { endAccent() }
+        if dj.autoEffects && playing.count == 1 { updateAccent(on: playing[0]) } else { endAccent() }
         guard let step = queue.first else {
             if playing.isEmpty { currentMix = nil; control = .idle }
             return
@@ -347,7 +347,7 @@ public final class AutoMixer {
               left > 0, left <= 8, end + 4 * period <= limit else { return endAccent() }
 
         let kind = accent?.kind ?? Accent.allCases[nextAccent]
-        let depth = kind.depth(left: left)
+        let depth = kind.depth(left: left) * dj.accentStrength
         if accent == nil {
             let state = dj.deck(deck)
             // Avoid joining halfway through a sweep after a long transition.
@@ -448,7 +448,7 @@ public final class AutoMixer {
         dj.perform(.play(deck))
         currentMix = nil
         remember(step, entry: entry)
-        floor = (deck, entry, step.playSeconds ?? Self.usualPlayTime, map.phraseStart)
+        floor = (deck, entry, step.playSeconds ?? dj.defaultPlaySeconds, map.phraseStart)
         took(step)
         changes += 1
     }
@@ -472,7 +472,7 @@ public final class AutoMixer {
         } else {
             let current = floor?.deck == old ? floor : nil
             let exit = songMap(old).exit(
-                since: current?.since ?? 0, playing: current?.seconds ?? Self.usualPlayTime, earliest: earliest + before,
+                since: current?.since ?? 0, playing: current?.seconds ?? dj.defaultPlaySeconds, earliest: earliest + before,
                 tail: (1 - style.handover) * beats * period)
             start = max((exit ?? 0) - before, earliest)
         }
@@ -533,7 +533,7 @@ public final class AutoMixer {
         apply(transition, at: 0)
         if transition.isNewRunning { dj.perform(.play(new)) }
         remember(step, entry: plan.entry, plan: plan)
-        floor = (new, plan.landing, step.playSeconds ?? Self.usualPlayTime, plan.phraseStart)
+        floor = (new, plan.landing, step.playSeconds ?? dj.defaultPlaySeconds, plan.phraseStart)
         lastStyle = plan.style
         took(step)
         self.transition = transition
