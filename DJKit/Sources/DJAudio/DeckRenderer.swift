@@ -139,7 +139,10 @@ final class DeckRenderer: @unchecked Sendable {
     }
 
     /// Position estimated for this instant, for smooth drawing. `position` only moves once per audio buffer.
-    var displayPosition: Double {
+    var displayPosition: Double { position(at: mach_absolute_time()) }
+
+    /// Position estimated for a host time. Compare two decks at the same one, or a pause between the reads looks like drift.
+    func position(at now: UInt64) -> Double {
         guard Double(bitPattern: seekBits.load(ordering: .acquiring)).isNaN else { return position }
         for _ in 0..<8 {
             let before = publishCount.load(ordering: .sequentiallyConsistent)
@@ -147,8 +150,8 @@ final class DeckRenderer: @unchecked Sendable {
             let velocity = Double(bitPattern: velocityBits.load(ordering: .sequentiallyConsistent))
             let time = renderedAt.load(ordering: .sequentiallyConsistent)
             guard before % 2 == 0, before == publishCount.load(ordering: .sequentiallyConsistent) else { continue }
-            let now = mach_absolute_time()
-            let elapsed = now > time ? AVAudioTime.seconds(forHostTime: now - time) : 0
+            // The deck may have rendered again since `now`: then look back.
+            let elapsed = now > time ? AVAudioTime.seconds(forHostTime: now - time) : -AVAudioTime.seconds(forHostTime: time - now)
             return max(position + velocity * min(elapsed, 0.05), 0)
         }
         return position

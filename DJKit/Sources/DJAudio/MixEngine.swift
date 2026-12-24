@@ -283,6 +283,13 @@ public final class MixEngine {
     /// Position estimated for this instant. Use for drawing.
     public func displayPosition(_ deck: DeckID) -> Double { channels[deck]!.renderer.displayPosition }
 
+    /// Both positions at one instant, to compare the decks.
+    public func positionsTogether() -> [DeckID: Double] {
+        let now = mach_absolute_time()
+        // Offline, nothing renders in between and the clock says nothing about the music.
+        return channels.mapValues { isOffline ? $0.renderer.position : $0.renderer.position(at: now) }
+    }
+
     public func setScratching(_ on: Bool, on deck: DeckID) { channels[deck]!.renderer.isScratching = on }
 
     public func scratch(_ deck: DeckID, by seconds: Double) { channels[deck]!.renderer.scratch(by: seconds) }

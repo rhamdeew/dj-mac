@@ -712,8 +712,8 @@ public final class DJController {
               !decks.values.contains(where: { $0.loop != nil && $0.loopBeats < 1 }) else { return }
         // Correct the deck that is heard less.
         let deck = share(of: leader) > 0.5 - 0.01 ? leader.other : leader
-        guard let error = beatError(
-            deck, position: engine.displayPosition(deck), otherPosition: engine.displayPosition(deck.other))
+        let positions = engine.positionsTogether()
+        guard let error = beatError(deck, position: positions[deck]!, otherPosition: positions[deck.other]!)
         else { return }
         if adoptsOffset {
             adoptsOffset = false
