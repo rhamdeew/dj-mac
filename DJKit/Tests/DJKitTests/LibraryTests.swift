@@ -38,6 +38,37 @@ private func temporaryFolder() throws -> URL {
 
 @MainActor
 struct LibraryTests {
+    @Test func seratoMP3CuesAreBoundedAndUseSeconds() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "markers.mp3")
+        func cue(_ slot: UInt8) -> Data {
+            Data("CUE\0".utf8) + Data([0, 0, 0, 13, 0, slot, 0, 0, 4, 226, 0, 255, 0, 0, 0, 0, 0])
+        }
+        let markers = Data([1, 1]) + cue(1) + cue(5) + Data([0])
+        #expect(SeratoCues.parse(markers) == [1: 1.25])
+        #expect(SeratoCues.parse(markers.dropLast(4)).isEmpty)
+        #expect(SeratoCues.parse(Data([1, 1, 65, 0, 255, 255, 255, 255])).isEmpty)
+        var object = Data("\0application/octet-stream\0\0Serato Markers2\0\u{1}\u{1}".utf8)
+        object += markers.base64EncodedData(options: .lineLength64Characters)
+        object += Data(count: 160)
+        func size(_ n: Int, syncSafe: Bool) -> [UInt8] {
+            let base = syncSafe ? 128 : 256
+            return [0, 0, UInt8(n / base), UInt8(n % base)]
+        }
+        for version: UInt8 in [2, 3, 4] {
+            var frame = Data((version == 2 ? "GEO" : "GEOB").utf8)
+            frame += size(object.count, syncSafe: version == 4).suffix(version == 2 ? 3 : 4)
+            if version != 2 { frame += Data([0, 0]) }
+            frame += object
+            let tag = Data("ID3".utf8) + Data([version, 0, 0]) + Data(size(frame.count, syncSafe: true)) + frame
+            try tag.write(to: file)
+            #expect(try SeratoCues.read(file) == [1: 1.25])
+            try tag.dropLast().write(to: file)
+            #expect(try SeratoCues.read(file).isEmpty)
+        }
+    }
+
     @Test func seratoListsKeepOrderAndManualEdits() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -74,10 +105,16 @@ struct LibraryTests {
         library.setBPM(124, for: id)
         library.setHotCue(0, 0.3, for: id)
         try list([first, second]).write(to: crate)
-        try await library.importList(ExternalLibrary.preview(crate))
+        let cues: [URL: [Int: Double]] = [
+            first: [0: 0.1, 1: 0.4, 2: -1, 3: 600, 4: 0.8],
+            second: [0: 0, 3: 0.6],
+        ]
+        try await library.importList(ExternalLibrary.preview(crate), cues: cues)
+        #expect(library.track(id)?.hotCues == [0: 0.3, 1: 0.4])
+        #expect(library.track(other)?.hotCues == [0: 0, 3: 0.6])
         let reopened = try Library(path: path)
         #expect(reopened.tracks.count == 2 && reopened.importedLists[preview.id] == [id, other])
-        #expect(reopened.track(id)?.bpm == 124 && reopened.track(id)?.hotCues[0] == 0.3)
+        #expect(reopened.track(id)?.bpm == 124 && reopened.track(id)?.hotCues == [0: 0.3, 1: 0.4])
         reopened.remove([other])
         #expect(reopened.importedLists[preview.id] == [id])
         reopened.removeList(preview.id)

@@ -69,13 +69,27 @@ public final class Library {
     }
 
     /// Keep a source-ordered snapshot, reusing existing tracks and their manual metadata.
-    public func importList(_ preview: ExternalLibrary) async throws {
+    public func importList(_ preview: ExternalLibrary, cues: [URL: [Int: Double]] = [:]) async throws {
         guard !preview.files.isEmpty else { throw ExternalLibrary.ImportError.invalid }
         guard !importing.isActive else { throw ExternalLibrary.ImportError.busy }
         await importAudio(preview.files)
         let ids = preview.files.compactMap { track(at: $0)?.id }
         guard ids.count == preview.files.count else { throw ExternalLibrary.ImportError.invalid }
-        try store.replaceList(preview.id, ids: ids)
+        // Check again after tag reads. The user may have set cues during the preview.
+        var additions: [Track.ID: [Int: Double]] = [:]
+        for id in ids {
+            guard let track = track(id), let slots = cues[track.url] else { continue }
+            additions[id] = slots.filter { slot, seconds in
+                (0..<Track.hotCueSlots).contains(slot) && track.hotCues[slot] == nil
+                    && seconds >= 0 && seconds < track.duration
+            }
+        }
+        try store.replaceList(preview.id, ids: ids, cues: additions)
+        for (id, slots) in additions {
+            if let index = indexByID[id] {
+                tracks[index].hotCues.merge(slots) { current, _ in current }
+            }
+        }
         importedLists[preview.id] = ids
     }
 

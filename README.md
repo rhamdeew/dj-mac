@@ -108,7 +108,9 @@ Transition styles are `auto`, `bass_swap`, `filter`, `loop_roll`, `blend`, `echo
 
 DJ Mac reads local audio references, keeps the first occurrence of each path and skips unsupported or unavailable entries. Reimporting the same source replaces its list. Existing DJ Mac cues and BPM edits are preserved. The source library and music files stay unchanged.
 
-Format support is based on the local libraries tested. Serato crates keep their track order. The djay reader extracts explicit file URLs from local location records in a temporary database copy. It skips bookmark-only records. Streaming tracks, source cue points, source beat grids and djay playlist structure are outside this import.
+Format support is based on the local libraries tested. Serato crates keep their track order. The djay reader extracts explicit file URLs from local location records in a temporary database copy. It skips bookmark-only records. Streaming tracks, source beat grids and djay playlist structure are outside this import.
+
+For Serato imports, enable **Import Serato hot cues into empty slots 1–4** in the preview to scan MP3 files for [Markers2](https://github.com/Holzhaus/serato-tags/blob/main/docs/serato_markers2.md) tags. The scan is off by default. DJ Mac keeps the stored positions in seconds, skips slots that already have a cue and ignores cues past the end. Legacy markers, loops, colors, labels and djay cues are not transferred.
 
 ## Numark DJ2GO2
 

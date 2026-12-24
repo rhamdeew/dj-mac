@@ -89,11 +89,15 @@ final class LibraryStore {
         return lists
     }
 
-    func replaceList(_ source: String, ids: [Track.ID]) throws {
+    func replaceList(_ source: String, ids: [Track.ID], cues: [Track.ID: [Int: Double]] = [:]) throws {
         try transaction {
             try run("DELETE FROM imported_tracks WHERE source = ?", [.text(source)])
             for (position, id) in ids.enumerated() {
                 try run("INSERT INTO imported_tracks VALUES (?, ?, ?)", [.text(source), .int(Int64(position)), .int(id)])
+                for (slot, seconds) in cues[id] ?? [:] {
+                    try run("INSERT OR IGNORE INTO hot_cues (track_id, slot, seconds) VALUES (?, ?, ?)",
+                            [.int(id), .int(Int64(slot)), .double(seconds)])
+                }
             }
         }
     }
