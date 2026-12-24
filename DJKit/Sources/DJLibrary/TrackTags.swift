@@ -13,6 +13,7 @@ public struct TrackTags: Sendable {
         let common = (try? await asset.load(.commonMetadata)) ?? []
         let all = (try? await asset.load(.metadata)) ?? []
         tags.title = await string(.commonIdentifierTitle, in: common)
+        tags.title = tags.title.map { repairedTitle($0, url: url) }
         tags.artist = await string(.commonIdentifierArtist, in: common)
         tags.album = await string(.commonIdentifierAlbumName, in: common)
         for id in [AVMetadataIdentifier.id3MetadataBeatsPerMinute, .iTunesMetadataBeatsPerMin] {
@@ -25,6 +26,19 @@ public struct TrackTags: Sendable {
             tags.duration = duration.seconds
         }
         return tags
+    }
+
+    /// Legacy ID3 titles sometimes contain Windows-1251 bytes decoded as Latin-1.
+    /// Require independent evidence from the filename before changing the displayed text.
+    static func repairedTitle(_ title: String, url: URL) -> String {
+        guard title.unicodeScalars.contains(where: { $0.value >= 192 && $0.value <= 255 }),
+              let bytes = title.data(using: .isoLatin1),
+              let candidate = String(data: bytes, encoding: .windowsCP1251) else { return title }
+        func letters(_ text: String) -> String { text.lowercased().filter { $0.isLetter } }
+        let name = letters(url.deletingPathExtension().lastPathComponent)
+        let decoded = letters(candidate)
+        guard decoded.count >= 3, name.contains(decoded) else { return title }
+        return candidate
     }
 
     private static func string(_ id: AVMetadataIdentifier, in items: [AVMetadataItem]) async -> String? {

@@ -57,3 +57,12 @@ Later: streaming services, Serato/djay import, more than two decks.
 1. [x] Reuse cached stems during automix when Stems is enabled. Never run separation automatically.
 2. [x] Reduce overlapping vocals during beat-matched transitions.
 3. [x] Infer eight-bar phrase boundaries from recurring bass changes, with a grid fallback.
+
+## Phase 4
+
+1. [x] Repair misdecoded Cyrillic titles in the library and on decks.
+2. [ ] Estimate energy and expose it to the agent.
+3. [ ] Smart playlists by tempo, key, genre and energy.
+4. [ ] Batch stem preparation with progress and cache management.
+5. [ ] Save and replay agent sets.
+6. [ ] Settings for audio, automix, effects and storage.

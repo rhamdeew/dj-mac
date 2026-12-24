@@ -38,6 +38,14 @@ private func temporaryFolder() throws -> URL {
 
 @MainActor
 struct LibraryTests {
+    @Test func repairsConfirmedCyrillicOnly() throws {
+        let url = URL(filePath: "/music/04. Техномафия.mp3")
+        #expect(TrackTags.repairedTitle("Òåõíîìàôèÿ", url: url) == "Техномафия")
+        #expect(TrackTags.repairedTitle("Beyoncé", url: url) == "Beyoncé")
+        #expect(TrackTags.repairedTitle("Техномафия", url: url) == "Техномафия")
+        #expect(TrackTags.repairedTitle("Ñíåã", url: URL(filePath: "/11. Снег.mp3")) == "Снег")
+    }
+
     @Test func redetectDiscardsRunningTaggedAnalysis() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

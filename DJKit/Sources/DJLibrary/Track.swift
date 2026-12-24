@@ -38,7 +38,7 @@ public struct Track: Identifiable, Sendable, Equatable {
     ) {
         self.id = id
         self.url = url
-        self.title = title
+        self.title = TrackTags.repairedTitle(title, url: url)
         self.artist = artist
         self.album = album
         self.duration = duration
@@ -46,7 +46,7 @@ public struct Track: Identifiable, Sendable, Equatable {
         self.bpmSource = bpmSource
         self.firstBeat = firstBeat
         self.isAnalyzed = isAnalyzed
-        searchKey = Self.fold([title, artist, album, url.lastPathComponent].joined(separator: "\n"))
+        searchKey = Self.fold([self.title, artist, album, url.lastPathComponent].joined(separator: "\n"))
     }
 
     public var beatGrid: BeatGrid? {
