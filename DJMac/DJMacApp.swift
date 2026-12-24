@@ -36,9 +36,13 @@ struct DJMacApp: App {
                         startAgents()
                         loadFromArguments(dj)
                     }
-                    .onDisappear { dj.stopRecording() }
+                    .onDisappear {
+                        dj.stopRecording()
+                        dj.setStemsEnabled(false)
+                    }
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                         dj.stopRecording()
+                        dj.setStemsEnabled(false)
                     }
                     .alert("Recording error", isPresented: Binding(
                         get: { dj.recordingError != nil }, set: { if !$0 { dj.recordingError = nil } }

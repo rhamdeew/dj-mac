@@ -15,6 +15,9 @@ public struct DeckState: Sendable, Equatable {
     public var isReversing = false
     public var isBraking = false
     public var slipPad: SlipPad?
+    public var isSeparating = false
+    public var stemGains: [Stem: Double] = [:]
+    public var separationError: String?
     public var tempo = 0.0
     /// Reach of the tempo fader in each direction. Sync widens it when it needs to.
     public var tempoRange = DJController.tempoRanges[0]
@@ -53,6 +56,7 @@ public final class DJController {
     public private(set) var headphoneVolume = 0.7
     public private(set) var recordingURL: URL?
     public private(set) var recordedSeconds = 0
+    public private(set) var stemsEnabled = false
     public var recordingError: String?
 
     public func startRecording(to url: URL) {
@@ -101,6 +105,7 @@ public final class DJController {
     @ObservationIgnored private var scratching: Set<DeckID> = []
     @ObservationIgnored private var taps: [DeckID: [ContinuousClock.Instant]] = [:]
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var separations: [DeckID: Task<Void, Never>] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
     /// Selected rows of the library list.
@@ -189,6 +194,11 @@ public final class DJController {
             if engine.isPlaying(deck) { engine.brakeEcho(deck) }
         case let .setSlipPad(deck, pad):
             setSlipPad(pad, on: deck)
+        case let .setStemGain(deck, stem, value):
+            guard value.isFinite, decks[deck]!.stemGains[stem] != nil else { return }
+            let gain = value.clamped(to: 0...1)
+            decks[deck]!.stemGains[stem] = gain
+            engine.setStem(stem, gain: Float(gain), on: deck)
         case let .pause(deck):
             setPlaying(false, deck)
         case let .togglePlay(deck):
@@ -687,7 +697,53 @@ public final class DJController {
         decks[deck]!.isPlaying = playing
     }
 
+    /// Session only. Enabling the controls never launches a separation job.
+    public func setStemsEnabled(_ enabled: Bool) {
+        guard enabled != stemsEnabled else { return }
+        stemsEnabled = enabled
+        guard !enabled else { return }
+        for deck in DeckID.allCases {
+            cancelSeparation(deck)
+            decks[deck]!.separationError = nil
+            decks[deck]!.stemGains = [:]
+            engine.releaseStems(on: deck)
+        }
+    }
+
+    /// Preparation alone does not change the sound or take over an agent mix.
+    public func separateStems(_ deck: DeckID) {
+        let state = self.deck(deck)
+        guard stemsEnabled, !state.isLoading, !state.isSeparating, state.stemGains.isEmpty,
+              let source = engine.source(on: deck) else { return }
+        decks[deck]!.isSeparating = true
+        decks[deck]!.separationError = nil
+        let work = Task.detached(priority: .utility) { try await source.separatingStems() }
+        separations[deck] = Task { [weak self] in
+            let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
+            guard !Task.isCancelled, let self else { return }
+            self.separations[deck] = nil
+            self.decks[deck]!.isSeparating = false
+            switch result {
+            case .success(let track):
+                if self.engine.installStems(track, on: deck) {
+                    self.decks[deck]!.stemGains = Dictionary(uniqueKeysWithValues: Stem.allCases.map { ($0, 1) })
+                }
+            case .failure(let error):
+                self.decks[deck]!.separationError = error.localizedDescription
+            }
+        }
+    }
+
+    public func cancelSeparation(_ deck: DeckID) {
+        separations.removeValue(forKey: deck)?.cancel()
+        decks[deck]!.isSeparating = false
+    }
+
+    func waitForSeparation(_ deck: DeckID) async { await separations[deck]?.value }
+
     private func load(_ url: URL, on deck: DeckID) {
+        cancelSeparation(deck)
+        decks[deck]!.separationError = nil
         loads[deck]?.cancel()
         decks[deck]!.isLoading = true
         decks[deck]!.error = nil
@@ -703,6 +759,7 @@ public final class DJController {
                     try await Task.sleep(for: .milliseconds(40))
                 }
                 engine.setTrack(track, on: deck)
+                decks[deck]!.stemGains = [:]
                 taps[deck] = nil
                 previewing.remove(deck)
                 decks[deck]!.cuePoint = 0

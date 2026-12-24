@@ -7,7 +7,7 @@ struct EffectsRow: View {
     let dj: DJController
     let id: DeckID
 
-    private enum Mode: String, CaseIterable { case fx = "FX", roll = "Roll", slice = "Slice" }
+    private enum Mode: String, CaseIterable { case fx = "FX", roll = "Roll", slice = "Slice", stems = "Stems" }
     @State private var mode = Mode.fx
 
     private static let help: [Effect: String] = [
@@ -23,16 +23,18 @@ struct EffectsRow: View {
         VStack(spacing: 7) {
             switches(deck)
             HStack(spacing: 4) {
-                Picker("Pads", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker("Pads", selection: Binding(get: { selectedMode }, set: { mode = $0 })) {
+                    ForEach(Mode.allCases.filter { $0 != .stems || dj.stemsEnabled }, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 60)
-                .help("Choose effects, slip rolls or eight beat slices")
+                .labelsHidden().pickerStyle(.menu).controlSize(.small).frame(width: 67)
+                .help("Choose effects, slip rolls, beat slices or stems")
                 GeometryReader { geo in
-                    let count: CGFloat = mode == .slice ? 8 : 4
+                    let count: CGFloat = selectedMode == .slice ? 8 : 4
                     let width = max(1, (geo.size.width + 3) / count - 3)
                     HStack(spacing: 3) {
-                        switch mode {
+                        switch selectedMode {
+                        case .stems:
+                            StemControls(dj: dj, id: id)
                         case .fx:
                             toggle(.phaser, "Phaser", width)
                             toggle(.pingPong, "Ping", width)
@@ -54,12 +56,18 @@ struct EffectsRow: View {
                             }
                             .disabled(dj.beatGrid(id) == nil)
                         }
-                    }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(height: 28)
             }
         }
+        .onChange(of: dj.stemsEnabled) { _, enabled in
+            if enabled { mode = .stems }
+            else if mode == .stems { mode = .fx }
+        }
     }
+
+    private var selectedMode: Mode { mode == .stems && !dj.stemsEnabled ? .fx : mode }
 
     private func switches(_ deck: DeckState) -> some View {
         HStack(spacing: 5) {

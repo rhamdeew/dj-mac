@@ -8,6 +8,7 @@ A two-deck DJ app for macOS, written in Swift. Mix by hand, with a Numark DJ2GO2
 - **Sync:** matches tempo and beats, then glides to the next track's own speed as you fade over
 - **Effects:** echo, reverb, flanger, phaser, ping-pong delay, brake echo, stutter and slip reverse
 - **Performance pads:** hold to roll 1 to 1/8 beat or repeat one of eight beat slices, then release to resume in time
+- **Stems:** separate vocals, drums, bass and other instruments locally with optional Demucs support
 - **Library:** imports files and folders, and detects BPM, beat grid and musical key
 - **Outputs:** main mix and headphones on separate devices, with a cue button per deck
 - **Recording:** saves the main mix as a stereo 24-bit, 44.1 kHz WAV
@@ -38,6 +39,26 @@ open DerivedData/Build/Products/Release/DJMac.app
 | Hot cues 1 to 4 | `1` `2` `3` `4` | `7` `8` `9` `0` |
 
 `⌘F` searches the library.
+
+## Separate a track
+
+1. Click **Stems** beside **REC** in the toolbar. This is off at every launch. Load a track and click **Separate stems** on the desired deck.
+2. Keep mixing while the local worker runs. Click **Cancel** to stop preparation. Loading another track cancels it too.
+3. Click a part to mute or restore it, drag vertically to adjust its level, or right-click to solo it or restore all parts.
+
+Preparing stems leaves automix running. Changing a stem level takes over the mix. Switching **Stems** off cancels preparation on both decks, restores the original mix and releases the parts. Loading a new track also releases that deck's parts. At 44.1 kHz they add about 64 MB per minute of stereo audio, plus temporary working space during separation. The original file stays untouched.
+
+### One-time setup for a new checkout
+
+From the repository root, use `uv` to install the optional Python worker and cache the HTDemucs model. The first setup needs internet access unless these dependencies are already cached.
+
+```sh
+uv venv --python 3.12 .build/stems
+uv pip install --python .build/stems/bin/python demucs==4.1.0 numpy
+.build/stems/bin/python -c 'from demucs.api import Separator; Separator(model="htdemucs", shifts=0)'
+```
+
+The app runs the worker offline. To use a different environment, set `DJMAC_STEMS_PYTHON` to the absolute path of its Python executable before launching DJ Mac. To include the local model in the tests, run `DJMAC_TEST_STEMS=1 swift test --package-path DJKit`.
 
 ## Let an agent mix
 

@@ -53,8 +53,8 @@ struct SlipVoice {
         let end = gated ? length * 0.67 : length
         let gain = Float(max(0, min(1, min(offset, end - offset) / (track.sampleRate * 0.003))))
         let position = start + offset
-        l += (DeckRenderer.sample(track.left, track.frames, position) * gain - l) * wet
-        r += (DeckRenderer.sample(track.right, track.frames, position) * gain - r) * wet
+        l += (track.sample(rightChannel: false, at: position) * gain - l) * wet
+        r += (track.sample(rightChannel: true, at: position) * gain - r) * wet
         offset += step
         if offset >= length { offset -= length }
     }

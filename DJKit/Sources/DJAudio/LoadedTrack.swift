@@ -9,6 +9,21 @@ struct TrackHeader {
     var right: UnsafeMutablePointer<Float>
     var frames: Int
     var sampleRate: Double
+    var stems: UnsafeMutablePointer<Float>?
+    var gains = SIMD4<Float>(repeating: 1)
+
+    @inline(__always)
+    func sample(rightChannel: Bool, at position: Double) -> Float {
+        let dry = DeckRenderer.sample(rightChannel ? right : left, frames, position)
+        guard let stems, gains != SIMD4<Float>(repeating: 1) else { return dry }
+        let channel = stems + (rightChannel ? frames : 0)
+        // Other = original - vocals - drums - bass. Unity gain always plays the original samples.
+        var value = dry * gains.w
+        if gains.x != gains.w { value += (gains.x - gains.w) * DeckRenderer.sample(channel, frames, position) }
+        if gains.y != gains.w { value += (gains.y - gains.w) * DeckRenderer.sample(channel + 2 * frames, frames, position) }
+        if gains.z != gains.w { value += (gains.z - gains.w) * DeckRenderer.sample(channel + 4 * frames, frames, position) }
+        return value
+    }
 }
 
 /// Waveform for the zoomed view, at a fixed number of points per second.
@@ -41,6 +56,8 @@ public final class LoadedTrack: @unchecked Sendable {
     private static let nextID = Atomic<UInt64>(1)
 
     let header: UnsafeMutablePointer<TrackHeader>
+    let original: LoadedTrack?
+    private let stemSamples: StemSamples?
     public let url: URL
     /// Peak level per overview bin, 0...1.
     public let overview: [Float]
@@ -79,6 +96,8 @@ public final class LoadedTrack: @unchecked Sendable {
             throw error
         }
 
+        original = nil
+        stemSamples = nil
         self.url = url
         overview = Self.makeOverview(left: left, right: right, frames: frames, bins: overviewBins)
         detail = Self.makeDetail(left: left, right: right, frames: frames, sampleRate: format.sampleRate)
@@ -89,9 +108,23 @@ public final class LoadedTrack: @unchecked Sendable {
         ))
     }
 
+    /// Publish a new immutable header with the same transport identity and PCM lifetime.
+    init(original: LoadedTrack, stems: StemSamples) {
+        self.original = original
+        stemSamples = stems
+        url = original.url
+        overview = original.overview
+        detail = original.detail
+        header = .allocate(capacity: 1)
+        header.initialize(to: original.header.pointee)
+        header.pointee.stems = stems.data
+    }
+
     deinit {
-        header.pointee.left.deallocate()
-        header.pointee.right.deallocate()
+        if original == nil {
+            header.pointee.left.deallocate()
+            header.pointee.right.deallocate()
+        }
         header.deinitialize(count: 1)
         header.deallocate()
     }

@@ -251,6 +251,17 @@ public final class MixEngine {
 
     // MARK: Decks
 
+    public func source(on deck: DeckID) -> LoadedTrack? { channels[deck]!.renderer.source }
+    public func releaseStems(on deck: DeckID) { channels[deck]!.renderer.releaseStems() }
+
+    public func installStems(_ track: LoadedTrack, on deck: DeckID) -> Bool {
+        channels[deck]!.renderer.installStems(track)
+    }
+
+    public func setStem(_ stem: Stem, gain: Float, on deck: DeckID) {
+        channels[deck]!.renderer.setStem(stem, gain: gain)
+    }
+
     public func setTrack(_ track: LoadedTrack, on deck: DeckID) {
         channels[deck]!.renderer.setTrack(track)
     }

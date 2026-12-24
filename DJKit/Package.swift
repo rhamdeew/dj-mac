@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "DJLibrary", targets: ["DJLibrary"]),
     ],
     targets: [
-        .target(name: "DJAudio"),
+        .target(name: "DJAudio", resources: [.copy("Resources/separate.py")]),
         .target(name: "DJLibrary"),
         .target(name: "DJCore", dependencies: ["DJAudio", "DJLibrary"]),
         .target(name: "DJMIDI", dependencies: ["DJCore", "DJAudio", "DJLibrary"]),

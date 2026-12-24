@@ -1,6 +1,7 @@
 import Accelerate
 import AVFoundation
 import Synchronization
+import simd
 
 /// Plays one decoded track at a variable rate.
 ///
@@ -37,6 +38,9 @@ final class DeckRenderer: @unchecked Sendable {
     private let scratching = Atomic<Bool>(false)
     private let keyLock = Atomic<Bool>(false)
     private let slipPad = SlipPadControl()
+    private let vocals = AtomicFloat(1), drums = AtomicFloat(1), bass = AtomicFloat(1), other = AtomicFloat(1)
+    private var renderGains = SIMD4<Float>(repeating: 1)
+    private let stemsDry = Atomic<Bool>(true)
     // Positive values are timed frame counts. Negative values control the manual REV pad.
     private static let startReverse = -1
     private static let stopReverse = -2
@@ -54,6 +58,7 @@ final class DeckRenderer: @unchecked Sendable {
     // Control thread only.
     private var loaded: LoadedTrack?
     private var retired: [LoadedTrack] = []
+    private var releaseWhenDry = false
 
     // Audio thread only.
     private var renderTrackID: UInt64 = 0
@@ -180,7 +185,40 @@ final class DeckRenderer: @unchecked Sendable {
         seekBits.store(seconds.bitPattern, ordering: .releasing)
     }
 
+    var source: LoadedTrack? { loaded?.original ?? loaded }
+
+    func setStem(_ stem: Stem, gain: Float) {
+        guard gain.isFinite else { return }
+        let level = min(max(gain, 0), 1)
+        switch stem {
+        case .vocals: vocals.value = level
+        case .drums: drums.value = level
+        case .bass: bass.value = level
+        case .other: other.value = level
+        }
+    }
+
+    func installStems(_ track: LoadedTrack) -> Bool {
+        guard let loaded, loaded.header.pointee.id == track.header.pointee.id,
+              track.header.pointee.stems != nil else { return false }
+        releaseWhenDry = false
+        retired.append(loaded)
+        self.loaded = track
+        current.store(UInt(bitPattern: track.header), ordering: .sequentiallyConsistent)
+        collectRetired()
+        return true
+    }
+
+    func releaseStems() {
+        guard loaded?.original != nil else { return }
+        for stem in Stem.allCases { setStem(stem, gain: 1) }
+        releaseWhenDry = true
+        collectRetired()
+    }
+
     func setTrack(_ track: LoadedTrack) {
+        releaseWhenDry = false
+        for stem in Stem.allCases { setStem(stem, gain: 1) }
         isPlaying = false
         slipPad.set(start: 0, duration: 0, gated: false)
         reverseRequest.store(0, ordering: .releasing)
@@ -196,6 +234,14 @@ final class DeckRenderer: @unchecked Sendable {
     }
 
     func collectRetired() {
+        // Let the gain ramp finish before retiring the wet audio on the control thread.
+        if releaseWhenDry, !isPlaying || stemsDry.load(ordering: .acquiring),
+           let wet = loaded, let dry = wet.original {
+            releaseWhenDry = false
+            retired.append(wet)
+            loaded = dry
+            current.store(UInt(bitPattern: dry.header), ordering: .sequentiallyConsistent)
+        }
         guard !retired.isEmpty else { return }
         let inUse = hazard.load(ordering: .sequentiallyConsistent)
         retired.removeAll { UInt(bitPattern: $0.header) != inUse }
@@ -218,10 +264,13 @@ final class DeckRenderer: @unchecked Sendable {
             right.update(repeating: 0, count: frameCount)
             return
         }
-        let track = header.pointee
+        var track = header.pointee
+        let targetGains = track.stems == nil ? SIMD4<Float>(repeating: 1)
+            : SIMD4<Float>(vocals.value, drums.value, bass.value, other.value)
         var position = renderPosition
         var gain = renderGain
         if track.id != renderTrackID {
+            renderGains = SIMD4<Float>(repeating: 1)
             slip = SlipVoice()
             reverseLeft = 0
             renderTrackID = track.id
@@ -366,20 +415,26 @@ final class DeckRenderer: @unchecked Sendable {
             wasLocked = useLock
 
             if level > 0 {
-                var l = Self.sample(track.left, track.frames, readPosition)
-                var r = Self.sample(track.right, track.frames, readPosition)
+                if track.stems != nil {
+                    if renderGains != targetGains {
+                        renderGains += simd_clamp(targetGains - renderGains, SIMD4(repeating: -ramp), SIMD4(repeating: ramp))
+                    }
+                    track.gains = renderGains
+                }
+                var l = track.sample(rightChannel: false, at: readPosition)
+                var r = track.sample(rightChannel: true, at: readPosition)
                 if fadeLeft > 0 {
                     let old = Float(fadeLeft) / Float(fadeLength)
-                    l += (Self.sample(track.left, track.frames, fadingPosition) - l) * old
-                    r += (Self.sample(track.right, track.frames, fadingPosition) - r) * old
+                    l += (track.sample(rightChannel: false, at: fadingPosition) - l) * old
+                    r += (track.sample(rightChannel: true, at: fadingPosition) - r) * old
                     fadingPosition += framesPerStep
                     fadeLeft -= 1
                 }
                 if reverseLeft > 0 {
                     let edge = min(reverseLength - reverseLeft, reverseLeft)
                     let wet = Float(min(edge, fadeLength)) / Float(fadeLength)
-                    l += (Self.sample(track.left, track.frames, reversePosition) - l) * wet
-                    r += (Self.sample(track.right, track.frames, reversePosition) - r) * wet
+                    l += (track.sample(rightChannel: false, at: reversePosition) - l) * wet
+                    r += (track.sample(rightChannel: true, at: reversePosition) - r) * wet
                     reversePosition -= reverseStep
                     reverseLeft -= 1
                 }
@@ -423,6 +478,7 @@ final class DeckRenderer: @unchecked Sendable {
             }
         }
 
+        if track.stems != nil { stemsDry.store(renderGains == SIMD4<Float>(repeating: 1), ordering: .releasing) }
         reversing.store(reverseLeft > 0, ordering: .relaxed)
         renderPosition = position
         renderGain = gain

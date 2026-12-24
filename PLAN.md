@@ -46,4 +46,6 @@ Later: streaming services, Serato/djay import, more than two decks.
    - Roll — hold to repeat 1, 1/2, 1/4 or 1/8 beat. Release to return to the moving track.
    - Slice — hold a numbered pad to repeat that beat from the current eight-beat group. Requires a beat grid.
    - Automix also uses Phaser and Ping as short accents. The other four effects are manual.
-5. [ ] Separate stems for independent vocal, drum and bass mixing.
+5. [x] Separate stems for independent vocal, drum, bass and other instrument mixing.
+   - Stems starts off each launch. Enable it beside REC, then prepare the loaded track locally with Demucs on either deck.
+   - Click to mute, drag vertically to adjust level, or right-click to solo or restore all parts.

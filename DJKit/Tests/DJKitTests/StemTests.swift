@@ -1,0 +1,134 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import DJAudio
+@testable import DJCore
+import DJLibrary
+
+@MainActor
+struct StemTests {
+    private func fixture(rate: Double = 44_100) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+        let count = Int(rate) * 2
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
+        buffer.frameLength = AVAudioFrameCount(count)
+        for i in 0..<count {
+            let value = Float(0.2 * sin(2 * .pi * 440 * Double(i) / rate))
+            buffer.floatChannelData![0][i] = value
+            buffer.floatChannelData![1][i] = value * 0.5
+        }
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        try AVAudioFile(forWriting: url, settings: settings).write(from: buffer)
+        return url
+    }
+
+    private func source() throws -> LoadedTrack {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        return try LoadedTrack(url: url)
+    }
+
+    @Test func independentStemsStayInTimeAndResetOnLoad() throws {
+        let dry = try source()
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).f32")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let h = dry.header.pointee
+        var data = Data()
+        for scale: Float in [0.1, 0.2, 0.3] {
+            for channel in [h.left, h.right] {
+                let samples = (0..<h.frames).map { channel[$0] * scale }
+                samples.withUnsafeBytes { data.append(contentsOf: $0) }
+            }
+        }
+        try data.write(to: url)
+        let separated = LoadedTrack(original: dry, stems: try StemSamples(file: url, frames: h.frames))
+        let renderer = DeckRenderer(outputRate: 44_100)
+        renderer.setTrack(dry)
+        renderer.isPlaying = true
+        var l = [Float](repeating: 0, count: 4410), r = l
+        func render() { renderer.render(frameCount: 4410, left: &l, right: &r) }
+        render()
+        #expect(renderer.installStems(separated))
+        render()
+        #expect(abs(renderer.position - 0.2) < 0.0001)
+        #expect(l[250] == h.left[4660])
+        for (index, solo) in Stem.allCases.enumerated() {
+            for part in Stem.allCases { renderer.setStem(part, gain: part == solo ? 1 : 0) }
+            render()
+            let peak = l.suffix(3000).max()!
+            #expect(abs(peak - Float(index + 1) * 0.02) < 0.0001)
+            #expect(abs(r.suffix(3000).max()! - peak / 2) < 0.0001)
+        }
+        renderer.releaseStems()
+        render()
+        renderer.collectRetired()
+        #expect(abs(l.suffix(3000).max()! - 0.2) < 0.0001)
+        #expect(abs(renderer.position - 0.7) < 0.0001)
+        renderer.setTrack(try source())
+        #expect(!renderer.installStems(separated))
+        renderer.isPlaying = true
+        render()
+        #expect(abs(l.max()! - 0.2) < 0.0001)
+    }
+
+    @Test func stemsAreOptInEachLaunch() throws {
+        let engine = try MixEngine(offline: true)
+        engine.setTrack(try source(), on: .a)
+        let dj = try DJController(engine: engine, library: Library(path: ":memory:"))
+        #expect(!dj.stemsEnabled)
+        dj.separateStems(.a)
+        #expect(!dj.deck(.a).isSeparating)
+        dj.setStemsEnabled(true)
+        #expect(dj.stemsEnabled && !dj.deck(.a).isSeparating)
+        dj.separateStems(.a)
+        #expect(dj.deck(.a).isSeparating)
+        dj.setStemsEnabled(false)
+        #expect(!dj.stemsEnabled && !dj.deck(.a).isSeparating)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["DJMAC_TEST_STEMS"] == "1"))
+    func localDemucsWorker() async throws {
+        let url = try fixture(rate: 48_000)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try MixEngine(offline: true)
+        let library = try Library(path: ":memory:")
+        await library.importFiles([url])
+        await library.waitForAnalysis()
+        let id = try #require(library.track(at: url)?.id)
+        let dj = DJController(engine: engine, library: library)
+        try dj.autoMixer.add(MixStep(trackID: id, entryAt: 0))
+        dj.refresh()
+        await dj.waitForLoad(.a)
+        dj.refresh()
+        _ = try engine.renderOffline(frames: 4410)
+        dj.setStemsEnabled(true)
+        dj.separateStems(.a)
+        #expect(dj.deck(.a).isSeparating)
+        dj.cancelSeparation(.a)
+        #expect(!dj.deck(.a).isSeparating && dj.deck(.a).stemGains.isEmpty)
+        dj.separateStems(.a)
+        _ = try engine.renderOffline(frames: 4410)
+        await dj.waitForSeparation(.a)
+        #expect(dj.deck(.a).separationError == nil)
+        #expect(dj.deck(.a).stemGains.count == 4 && dj.autoMixer.control == .mixing)
+        #expect(abs(dj.position(.a) - 0.2) < 0.001)
+        dj.send(.setStemGain(.a, .other, 0))
+        #expect(dj.autoMixer.control == .user)
+        let mixed = try engine.renderOffline(frames: 4410)
+        let peak = mixed.suffix(3000).map(abs).max()!
+        #expect(peak.isFinite && peak > 0)
+        for stem in Stem.allCases { dj.send(.setStemGain(.a, stem, 0)) }
+        let muted = try engine.renderOffline(frames: 4410)
+        #expect(muted.suffix(2000).allSatisfy { abs($0) < 0.00001 })
+        dj.setStemsEnabled(false)
+        let restored = try engine.renderOffline(frames: 4410)
+        dj.refresh()
+        #expect(restored.suffix(2000).map(abs).max()! > 0.1)
+        #expect(dj.deck(.a).stemGains.isEmpty && dj.deck(.a).isPlaying)
+        dj.send(.load(.a, url))
+        await dj.waitForLoad(.a)
+        #expect(dj.deck(.a).stemGains.isEmpty)
+    }
+}

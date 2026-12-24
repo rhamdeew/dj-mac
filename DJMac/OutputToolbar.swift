@@ -10,7 +10,7 @@ struct OutputToolbar: ToolbarContent {
     let hub: ControllerHub
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
+        ToolbarItemGroup(placement: .navigation) {
             Button {
                 if dj.recordingURL != nil {
                     dj.stopRecording()
@@ -35,6 +35,9 @@ struct OutputToolbar: ToolbarContent {
             }
             .help(dj.recordingURL.map { "Stop recording \($0.lastPathComponent)" } ?? "Record the main mix to stereo WAV")
             .accessibilityLabel(dj.recordingURL == nil ? "Record main mix" : "Stop recording")
+            Toggle("Stems", isOn: Binding(get: { dj.stemsEnabled }, set: dj.setStemsEnabled))
+                .toggleStyle(.button)
+                .help("Show stem controls for this session. Turning off cancels separation and restores both decks.")
         }
         ToolbarItemGroup(placement: .primaryAction) {
             ControllerStatus(hub: hub)
