@@ -188,7 +188,7 @@ The DMG is not signed with an Apple Developer ID.
 | `DJKit/` | Audio engine, library, sync, automix, MIDI and agent server, with tests |
 | `DJAgent/` | `djmac-mcp`, the MCP helper that talks to the running app |
 | `docs/` | Quickstart manual |
-| `scripts/` | DMG packaging |
+| `scripts/` | DMG packaging and the app icon |
 
 Run the tests:
 
