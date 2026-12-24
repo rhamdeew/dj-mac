@@ -132,6 +132,35 @@ struct StemTests {
         #expect(dj.deck(.b).stemGains.values.allSatisfy { $0 == 1 })
     }
 
+    @Test func batchUsesCacheAndSurvivesUnavailableTracks() async throws {
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let cache = StemCache(directory: cacheRoot)
+        let url = try fixture(), missing = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try LoadedTrack(url: url)
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        try Data(count: source.header.pointee.frames * 24).write(to: cache.file(for: source))
+        let library = try Library(path: ":memory:")
+        await library.importFiles([url, missing])
+        await library.waitForAnalysis()
+        try FileManager.default.removeItem(at: missing)
+        let dj = DJController(engine: try MixEngine(offline: true), library: library, stemCache: cache)
+        let ids = Set(library.tracks.map(\.id))
+        dj.prepareBatch(ids)
+        #expect(!dj.hasPendingStemJobs)
+        dj.setStemsEnabled(true)
+        dj.prepareBatch(ids)
+        await dj.waitForBatch()
+        #expect(dj.batchDone == 2 && dj.batchFailures.count == 1)
+        #expect(!dj.hasPendingStemJobs && dj.autoMixer.control == .idle)
+        dj.prepareBatch(ids)
+        await dj.shutdownStems()
+        #expect(!dj.hasPendingStemJobs && dj.batchTrack == nil)
+        #expect(try cache.usage() > 0)
+        try cache.trim(to: 0)
+        #expect(try cache.usage() == 0)
+    }
+
     @Test func automixChecksCacheOncePerLoadAndOnlyWhenEnabled() async throws {
         defer { try? FileManager.default.removeItem(at: cacheRoot) }
         let cache = StemCache(directory: cacheRoot)
@@ -197,8 +226,8 @@ struct StemTests {
         let fm = FileManager.default
         try fm.createDirectory(at: abandoned, withIntermediateDirectories: false)
         let output = active.appending(path: "parts.f32")
-        let first = cacheRoot.appending(path: "first.f32")
-        let second = cacheRoot.appending(path: "second.f32")
+        let first = cacheRoot.appending(path: String(repeating: "a", count: 64) + ".f32")
+        let second = cacheRoot.appending(path: String(repeating: "b", count: 64) + ".f32")
         try Data(count: 60).write(to: output)
         try cache.publish(output, as: first)
         try fm.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: first.path)

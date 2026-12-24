@@ -90,7 +90,14 @@ struct LibraryView: View {
                     query = ""
                     isTyping = false
                 }
-            if let error = library.error {
+            if let title = dj.batchTrack {
+                ProgressView(value: Double(dj.batchDone), total: Double(dj.batchTotal)).frame(width: 72)
+                Text("Stems \(dj.batchDone + 1)/\(dj.batchTotal)").help(title)
+                Button("Cancel") { dj.cancelBatch() }
+            } else if dj.stemsEnabled && !dj.batchFailures.isEmpty {
+                Text("\(dj.batchFailures.count) failed").foregroundStyle(.orange)
+                    .help(dj.batchFailures.joined(separator: "\n"))
+            } else if let error = library.error {
                 Text(error).foregroundStyle(.red).lineLimit(1).help(error)
             } else if library.importing.isActive {
                 progress("Importing", library.importing)
@@ -184,6 +191,11 @@ struct LibraryView: View {
             }
         }
         if !tracks.isEmpty {
+            if dj.stemsEnabled {
+                Button("Prepare Stems for \(tracks.count) Track(s)") { dj.prepareBatch(ids) }
+                    .disabled(dj.batchTrack != nil)
+                Divider()
+            }
             Button("Double BPM") { scaleBPM(tracks, by: 2) }
             Button("Halve BPM") { scaleBPM(tracks, by: 0.5) }
             Button("Detect BPM and Beats Again") { dj.send(.redetectBPM(tracks.map(\.id))) }

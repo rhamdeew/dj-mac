@@ -107,7 +107,12 @@ public final class DJController {
     @ObservationIgnored private var loads: [DeckID: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var vocals: [DeckID: VocalActivity] = [:]
     @ObservationIgnored private var checkedStemCache: Set<DeckID> = []
-    private let stemCache: StemCache
+    public private(set) var stemCache: StemCache
+    public private(set) var batchDone = 0
+    public private(set) var batchTotal = 0
+    public private(set) var batchFailures: [String] = []
+    public private(set) var batchTrack: String?
+    private var batchID: UUID?
     @ObservationIgnored private var separations: [DeckID: UUID] = [:]
     // Keep cancelled jobs until their subprocess exits and their scratch files are gone.
     @ObservationIgnored private var stemJobs: [UUID: Task<Void, Never>] = [:]
@@ -709,6 +714,7 @@ public final class DJController {
         guard enabled != stemsEnabled else { return }
         stemsEnabled = enabled
         guard !enabled else { return }
+        cancelBatch()
         checkedStemCache.removeAll()
         vocals.removeAll()
         for deck in DeckID.allCases {
@@ -718,6 +724,53 @@ public final class DJController {
             autoMixer.forgetVocalMove(on: deck)
             engine.releaseStems(on: deck)
         }
+    }
+
+    /// One background worker per batch, independent of deck loading and transport.
+    public func prepareBatch(_ ids: Set<Track.ID>) {
+        guard stemsEnabled, batchID == nil else { return }
+        let tracks = library.tracks.filter { ids.contains($0.id) }
+        guard !tracks.isEmpty else { return }
+        batchDone = 0
+        batchFailures = []
+        batchTotal = tracks.count
+        let id = UUID()
+        batchID = id
+        batchTrack = tracks[0].title
+        stemJobs[id] = Task { [stemCache] in
+            defer {
+                batchTrack = nil
+                batchID = nil
+                stemJobs[id] = nil
+            }
+            for track in tracks {
+                guard !Task.isCancelled else { break }
+                batchTrack = track.title
+                let work = Task.detached(priority: .utility) {
+                    let source = try LoadedTrack(url: track.url)
+                    try Task.checkCancellation()
+                    _ = try await source.separatingStems(cache: stemCache, requireCache: true)
+                }
+                let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
+                guard !Task.isCancelled else { break }
+                if case .failure(let error) = result {
+                    batchFailures.append("\(track.title) — \(error.localizedDescription)")
+                } else {
+                    for deck in DeckID.allCases where self.track(on: deck)?.id == track.id {
+                        checkedStemCache.remove(deck)
+                    }
+                }
+                batchDone += 1
+            }
+        }
+    }
+
+    public func cancelBatch() {
+        if let batchID { stemJobs[batchID]?.cancel() }
+    }
+
+    func waitForBatch() async {
+        if let batchID { await stemJobs[batchID]?.value }
     }
 
     /// Preparation alone does not change the sound or take over an agent mix.

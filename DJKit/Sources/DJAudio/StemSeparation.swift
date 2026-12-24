@@ -64,7 +64,7 @@ extension LoadedTrack {
     }
 
     /// The caller runs this off the main actor. No audio leaves the machine.
-    public func separatingStems(cache: StemCache = .standard) async throws -> LoadedTrack {
+    public func separatingStems(cache: StemCache = .standard, requireCache: Bool = false) async throws -> LoadedTrack {
         let file = try cache.file(for: self)
         if let stems = try cache.read(file, frames: header.pointee.frames) {
             return LoadedTrack(original: self, stems: stems)
@@ -111,7 +111,13 @@ extension LoadedTrack {
         try Task.checkCancellation()
         // The current deck can still use the samples if caching fails.
         do { try cache.publish(output, as: file) }
-        catch { NSLog("Could not cache stems: %@", error.localizedDescription) }
+        catch {
+            if requireCache { throw error }
+            NSLog("Could not cache stems: %@", error.localizedDescription)
+        }
+        if requireCache && !FileManager.default.fileExists(atPath: file.path) {
+            throw SeparationError.failed("Could not retain cached parts. Check the cache size limit.")
+        }
         return LoadedTrack(original: self, stems: stems)
     }
 

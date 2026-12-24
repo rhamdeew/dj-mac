@@ -64,15 +64,30 @@ public struct StemCache: Sendable {
     func publish(_ output: URL, as file: URL) throws {
         guard try output.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 <= byteLimit else { return }
         guard rename(output.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try trim(to: byteLimit)
+    }
+
+    private func entries() throws -> [(url: URL, size: Int, date: Date)] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
         let urls = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
         var entries: [(url: URL, size: Int, date: Date)] = []
         for url in urls where url.pathExtension == "f32" {
+            let key = url.deletingPathExtension().lastPathComponent
+            guard key.count == 64, key.allSatisfy({ $0.isHexDigit }) else { continue }
             guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
                   let size = info.fileSize, let date = info.contentModificationDate else { continue }
             entries.append((url, size, date))
         }
+        return entries
+    }
+
+    public func usage() throws -> Int { try entries().reduce(0) { $0 + $1.size } }
+
+    public func trim(to byteLimit: Int) throws {
+        let fm = FileManager.default
+        let entries = try entries()
         var total = entries.reduce(0) { $0 + $1.size }
         for entry in entries.sorted(by: { $0.date < $1.date }) {
             if total <= byteLimit { break }
