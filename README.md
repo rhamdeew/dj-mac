@@ -115,6 +115,7 @@ Click the controller name in the toolbar to see the last 12 MIDI messages and th
 ## Good to know
 
 - Music files stay where they are. The library is stored in `~/Library/Application Support/DJMac/library.sqlite`.
+- Automix uses recurring bass changes to align eight-bar phrases for exits, drops and effects. If the pattern is unclear, it counts from the first beat. The MCP `get_track` response reports this anchor as `phrase_start` in seconds.
 - BPM and keys are estimates. Correct the BPM by tapping along. Uncertain keys stay blank.
 - Bluetooth headphones lag behind the main output.
 - One recording can last about 4 hours 30 minutes, the WAV size limit.

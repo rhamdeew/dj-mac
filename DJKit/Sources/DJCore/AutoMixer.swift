@@ -49,7 +49,7 @@ public final class AutoMixer {
         /// In the playing track.
         var start: Double
         /// In the new track: where it starts, and where it takes over.
-        let entry: Double, landing: Double
+        let entry: Double, landing: Double, phraseStart: Double
     }
 
     private struct Transition {
@@ -100,7 +100,7 @@ public final class AutoMixer {
     @ObservationIgnored private var prepared: (step: Int, deck: DeckID)?
     @ObservationIgnored private var nextID = 1
     /// Since which position the current track has had the floor, and for how long it should.
-    @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double)?
+    @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double, phraseStart: Double)?
     @ObservationIgnored private var lastStyle: MixStyle?
     private enum Accent: CaseIterable {
         case flanger, filter, reverse, echo, phaser, pingPong
@@ -283,12 +283,12 @@ public final class AutoMixer {
         guard let floor, floor.deck == deck, let grid = dj.beatGrid(deck) else { return endAccent() }
         let period = 60 / grid.bpm
         let now = dj.position(deck)
-        let beat = (now - grid.firstBeat) / period
+        let beat = (now - floor.phraseStart) / period
         let boundary = (beat / 32).rounded(.up) * 32
-        let end = grid.firstBeat + boundary * period
+        let end = floor.phraseStart + boundary * period
         let limit = min(plan?.start ?? .infinity, dj.deck(deck).duration)
         // Skip the opening and leave a full phrase dry between accents.
-        let first = (((floor.since - grid.firstBeat) / period + 24) / 32).rounded(.up) * 32
+        let first = (((floor.since - floor.phraseStart) / period + 24) / 32).rounded(.up) * 32
         let left = boundary - beat
         guard boundary >= first, (boundary - first).truncatingRemainder(dividingBy: 64) == 0,
               left > 0, left <= 8, end + 4 * period <= limit else { return endAccent() }
@@ -393,7 +393,7 @@ public final class AutoMixer {
         let entry = step.entryAt ?? max(map.peak - 32 * 60 / (dj.trackBPM(deck) ?? 120), map.firstBar)
         dj.perform(.seek(deck, entry))
         dj.perform(.play(deck))
-        floor = (deck, entry, step.playSeconds ?? Self.usualPlayTime)
+        floor = (deck, entry, step.playSeconds ?? Self.usualPlayTime, map.phraseStart)
         took(step)
         changes += 1
     }
@@ -415,9 +415,9 @@ public final class AutoMixer {
         if let wanted = step.startAt {
             start = max(snap(wanted, on: old), earliest)
         } else {
-            let current = floor?.deck == old ? floor! : (deck: old, since: 0, seconds: Self.usualPlayTime)
+            let current = floor?.deck == old ? floor : nil
             let exit = songMap(old).exit(
-                since: current.since, playing: current.seconds, earliest: earliest + before,
+                since: current?.since ?? 0, playing: current?.seconds ?? Self.usualPlayTime, earliest: earliest + before,
                 tail: (1 - style.handover) * beats * period)
             start = max((exit ?? 0) - before, earliest)
         }
@@ -426,7 +426,7 @@ public final class AutoMixer {
         // Echo and cut start the new track at the handover, the others let it run up to it.
         let runUp = style.matchesBeats ? style.handover * beats / beatRate(new, from: old) : 0
         let entry = step.entryAt.map { style.matchesBeats ? snap($0, on: new) : $0 } ?? max(map.peak - runUp, map.firstBar)
-        return Plan(style: style, beats: beats, start: start, entry: entry, landing: entry + runUp)
+        return Plan(style: style, beats: beats, start: start, entry: entry, landing: entry + runUp, phraseStart: map.phraseStart)
     }
 
     private func pickStyle(from old: DeckID) -> MixStyle {
@@ -477,7 +477,7 @@ public final class AutoMixer {
             isNewRunning: plan.style.matchesBeats)
         apply(transition, at: 0)
         if transition.isNewRunning { dj.perform(.play(new)) }
-        floor = (new, plan.landing, step.playSeconds ?? Self.usualPlayTime)
+        floor = (new, plan.landing, step.playSeconds ?? Self.usualPlayTime, plan.phraseStart)
         lastStyle = plan.style
         took(step)
         self.transition = transition

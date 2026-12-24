@@ -154,6 +154,7 @@ public final class AgentServer {
         struct Section: Encodable { let at: Double, level: Int, bass: Int }
         let track: TrackInfo
         let first_beat: Double?
+        let phrase_start: Double?
         let hot_cues: [Double]
         /// Where the bass comes in hard, and where it falls away.
         let drops: [Double], breakdowns: [Double]
@@ -163,8 +164,9 @@ public final class AgentServer {
     private func describe(_ track: Track) async throws -> Details {
         let url = track.url
         let detail = try await Task.detached { try LoadedTrack(url: url).detail }.value
+        let map = track.beatGrid.map { SongMap(waveform: detail, grid: $0) }
         let length = 32 * 60 / (track.bpm ?? 120)
-        let sections = stride(from: track.firstBeat ?? 0, to: track.duration, by: length).map { start in
+        let sections = stride(from: map?.phraseStart ?? track.firstBeat ?? 0, to: track.duration, by: length).map { start in
             func level(_ values: [Float]) -> Int {
                 let from = min(max(Int(start * WaveformDetail.pointsPerSecond), 0), values.count)
                 let part = values[from..<min(from + Int(length * WaveformDetail.pointsPerSecond), values.count)]
@@ -172,9 +174,8 @@ public final class AgentServer {
             }
             return Details.Section(at: rounded(start), level: level(detail.peaks), bass: level(detail.lows))
         }
-        let map = track.beatGrid.map { SongMap(waveform: detail, grid: $0) }
         return Details(
-            track: TrackInfo(track), first_beat: track.firstBeat.map(rounded),
+            track: TrackInfo(track), first_beat: track.firstBeat.map(rounded), phrase_start: map.map { rounded($0.phraseStart) },
             hot_cues: track.hotCues.values.sorted().map(rounded),
             drops: map?.drops.map(rounded) ?? [], breakdowns: map?.breakdowns.map(rounded) ?? [], sections_32_beats: sections)
     }

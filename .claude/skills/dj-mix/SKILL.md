@@ -58,7 +58,7 @@ Vary it: give a big track longer and a filler less.
 - Avoid the same style more than twice in a row.
 - Leave `start_at` and `entry_at` out unless you want a certain moment. By default the intro is skipped and the new
   track's drop lands on the handover.
-- `get_track` lists `drops` and `breakdowns`. `start_at` is a time in the previous track, `entry_at` in the new one.
+- `get_track` lists `drops` and `breakdowns`. When available, `phrase_start` anchors the estimated eight-bar phrases and `sections_32_beats` in seconds. Use it for phrase timing. The app falls back to `first_beat` when bass changes are ambiguous. `start_at` is a time in the previous track, `entry_at` in the new one.
 
 ## While it runs
 

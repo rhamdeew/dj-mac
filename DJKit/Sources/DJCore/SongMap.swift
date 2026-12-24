@@ -8,6 +8,8 @@ public struct SongMap: Sendable {
     public private(set) var drops: [Double] = []
     /// Seconds where the bass falls away.
     public private(set) var breakdowns: [Double] = []
+    /// Anchor for eight-bar phrases, in seconds. Falls back to the original grid.
+    public let phraseStart: Double
     /// The first bar with sound.
     public let firstBar: Double
     /// End of the sound.
@@ -29,15 +31,22 @@ public struct SongMap: Sendable {
         peak = firstBar
 
         let block = Self.beatsPerBlock * 60 / grid.bpm
-        let times = Array(stride(from: grid.firstBeat, to: end - block / 2, by: block))
-        func levels(_ values: [Float]) -> [Double] {
+        func levels(_ values: [Float], at times: [Double], span: Double) -> [Double] {
             times.map { time in
                 let from = min(max(Int(time * rate), 0), values.count)
-                let part = values[from..<max(min(Int((time + block) * rate), values.count), from)]
+                let part = values[from..<max(min(Int((time + span) * rate), values.count), from)]
                 return part.isEmpty ? 0 : Double(part.reduce(0, +)) / Double(part.count)
             }
         }
-        let lows = levels(waveform.lows), full = levels(waveform.peaks)
+        let bars = Array(stride(from: grid.firstBeat, to: end - bar * 0.9, by: bar))
+        let offset = Self.phraseOffset(levels(waveform.lows, at: bars, span: bar))
+        phraseStart = grid.firstBeat + Double(offset) * bar
+        // Include the partial block before an offset intro so the first drop has a baseline.
+        let phase = offset % 4
+        let origin = grid.firstBeat + Double(phase == 0 ? 0 : phase - 4) * bar
+        let times = Array(stride(from: origin, to: end - block / 2, by: block))
+        let lows = levels(waveform.lows, at: times, span: block)
+        let full = levels(waveform.peaks, at: times, span: block)
         let most = lows.max() ?? 0
         if most > 0.03 {
             for i in lows.indices.dropFirst() {
@@ -53,6 +62,25 @@ public struct SongMap: Sendable {
         }
     }
 
+    /// Repeated, sustained changes at the same bar within eight-bar groups are
+    /// stronger evidence than a single loud fill or the onset of the track.
+    private static func phraseOffset(_ bars: [Double]) -> Int {
+        guard bars.count >= 11, let peak = bars.max(), peak > 0.03 else { return 0 }
+        var votes = Array(repeating: 0.0, count: 8)
+        var counts = Array(repeating: 0, count: 8)
+        for i in 1..<(bars.count - 1) {
+            let change = (bars[i] - bars[i - 1]) / peak
+            let sustained = (bars[i + 1] - bars[i - 1]) / peak
+            guard abs(change) > 0.3, sustained * change > 0.09 else { continue }
+            votes[i % 8] += abs(change)
+            counts[i % 8] += 1
+        }
+        let order = votes.indices.sorted { votes[$0] > votes[$1] }
+        let best = order[0]
+        guard counts[best] >= 2, votes[best] > votes[order[1]] * 1.25 else { return 0 }
+        return best
+    }
+
     /// The best moment to hand over to the next track: on an eight-bar phrase, near the wanted play time,
     /// rather when this track breaks down than when it takes off again.
     /// - Parameters:
@@ -60,7 +88,7 @@ public struct SongMap: Sendable {
     ///   - tail: seconds of the transition that follow the handover.
     func exit(since: Double, playing seconds: Double, earliest: Double, tail: Double) -> Double? {
         let phrase = 32 * 60 / grid.bpm
-        let first = grid.firstBeat + ((earliest - grid.firstBeat) / phrase).rounded(.up) * phrase
+        let first = phraseStart + ((earliest - phraseStart) / phrase).rounded(.up) * phrase
         guard first <= end - tail else { return nil }
         func near(_ time: Double, _ marks: [Double]) -> Bool { marks.contains { abs($0 - time) < 0.1 } }
         func cost(_ time: Double) -> Double {

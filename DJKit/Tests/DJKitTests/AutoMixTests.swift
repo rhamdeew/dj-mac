@@ -139,6 +139,25 @@ struct AutoMixTests {
         return SongMap(waveform: waveform, grid: BeatGrid(bpm: 120, firstBeat: 0))
     }
 
+    @Test func repeatedBassChangesLocateOffsetPhrases() {
+        for offset in 1...7 {
+            var wave = WaveformDetail()
+            for bar in 0..<(offset + 32) {
+                let loud = (offset..<(offset + 8)).contains(bar) || bar >= offset + 16
+                wave.lows += Array(repeating: loud ? 0.5 : 0.1, count: 400)
+                wave.peaks += Array(repeating: 0.7, count: 400)
+            }
+            let song = SongMap(waveform: wave, grid: BeatGrid(bpm: 120, firstBeat: 0))
+            let start = Double(offset * 2)
+            #expect(song.phraseStart == start)
+            #expect(song.drops == [start, start + 32])
+            #expect(song.breakdowns == [start + 16])
+            #expect(song.exit(since: 0, playing: 20, earliest: 10, tail: 4) == start + 16)
+        }
+        #expect(map([0.1, 0.5, 0.5, 0.5]).phraseStart == 0)
+        #expect(map([0.1, 0.5, 0.1, 0.5, 0.1, 0.5, 0.1]).phraseStart == 0)
+    }
+
     @Test func findsDropsAndLeavesAtTheBreakdown() {
         let song = map([0.1, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.1, 0.1, 0.4, 0.4, 0.4, 0.4, 0.1, 0])
         #expect(song.drops == [16, 96] && song.breakdowns == [80, 128])
@@ -397,7 +416,9 @@ struct AutoMixTests {
         }
         #expect(try await ask("search_library") { $0.min_bpm = 119 }.text.contains(#""track_id":\#(id)"#))
         #expect(try await ask("search_library") { $0.min_bpm = 121 }.text.contains(#""total":0"#))
-        #expect(try await ask("get_track") { $0.track_id = id }.text.contains("sections_32_beats"))
+        let details = try await ask("get_track") { $0.track_id = id }
+        #expect(details.text.contains("sections_32_beats"))
+        #expect(details.text.contains("phrase_start"))
         #expect(try await ask("queue_track") { $0.track_id = 12_345 }.isError)
         #expect(try await ask("queue_track") { $0.track_id = id }.text.contains(#""control":"agent""#))
         try await run(upTo: 1)
