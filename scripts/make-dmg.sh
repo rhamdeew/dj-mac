@@ -19,7 +19,7 @@ trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/DJMac.app"
 mkdir -p "$stage/DJMac.app/Contents/Helpers" "$stage/DJMac.app/Contents/Resources/dj-mix"
 cp "$helper" "$stage/DJMac.app/Contents/Helpers/djmac-mcp"
-cp .claude/skills/dj-mix/SKILL.md "$stage/DJMac.app/Contents/Resources/dj-mix/"
+cp .claude/skills/dj-mix/*.md "$stage/DJMac.app/Contents/Resources/dj-mix/"
 
 # Signed for this Mac only ("ad hoc"): there is no Apple Developer ID, so macOS asks before the first launch.
 codesign --force --sign - "$stage/DJMac.app/Contents/Helpers/djmac-mcp"

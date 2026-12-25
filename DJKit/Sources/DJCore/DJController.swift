@@ -897,7 +897,7 @@ public final class DJController {
                     try await Task.sleep(for: .milliseconds(40))
                 }
                 engine.setTrack(track, on: deck)
-                autoMixer.forgetVocalMove(on: deck)
+                autoMixer.forgetStemMoves(on: deck)
                 vocals[deck] = nil
                 checkedStemCache.remove(deck)
                 decks[deck]!.stemGains = [:]

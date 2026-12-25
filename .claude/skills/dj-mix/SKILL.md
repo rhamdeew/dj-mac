@@ -54,7 +54,21 @@ default. Choose a style yourself when the moment calls for it:
 | Leaving a busy or vocal track | `filter` |
 | Calm tracks with little bass | `blend` |
 | Tempos 8–25% apart | `tempo_ride`, 32 beats |
-| Only when the user asks for tricks | `loop_roll`, `echo`, `cut` |
+| Raising the energy between two busy tracks | `eq_swap`, 32 beats |
+| Deep or progressive tracks with matching keys | `long_blend`, 64 beats |
+| Short outro, or a clean four-bar groove without vocals | `loop_out` with `start_at` on that groove |
+| Two big drops, matching keys, tempos within 6% | `double_drop` with `leave_at` and `land_at` on drops |
+| New melody fits the old beat, both have stems | `drum_swap` |
+| Old vocals run on, new track is instrumental there, matching keys, both have stems | `vocal_over` |
+| Peak moment, once or twice a set | `build_drop`, landing on a drop that follows a build-up |
+| Only when the user asks for tricks | `chop`, `loop_roll`, `echo`, `cut` |
+| A clear idea that no style covers | `custom`: read [custom-transitions.md](custom-transitions.md) first |
+
+- Do not use the same style more than twice in a row, unless the set is meant to be calm.
+- Run `check_transition` for `double_drop`, `drum_swap`, `vocal_over`, `custom` and other important moments. It shows what
+  plays in both tracks beat by beat, and warns about clashes.
+- `drum_swap` and `vocal_over` need `stems_enabled` in `get_state` and `stems_prepared` for both tracks in `get_track`.
+  Without them the app plays `bass_swap`. Offer the user to prepare stems, but do not wait for it.
 
 - For tracks played 45 seconds or less, use 16 beats.
 
@@ -68,13 +82,14 @@ That is fine for most sets. To do better, use the `sections` from `get_track`:
 - **Land** (`land_at`) where the new track takes off: a `main` section with `bass in`, or its strongest section.
 - Leave enough before `land_at` for the way in: half the transition, or three quarters for `tempo_ride`.
   32 beats at 128 BPM last 15 seconds.
+- `vocal_lines` lists when somebody sings, if stems were prepared. Leave between two lines, not inside one.
 - Where `vocals` is given, avoid overlapping two sections with high values. Leave after the singing or use 16 beats.
 - `new harmony` is a good place to change tracks, and a poor one to cross with a long blend.
 - `leave_at` replaces the previous track's `play_seconds`. Make sure it comes after the point where that track landed.
 - The estimates can be wrong. If a track has one long section, leave the times out and let the app choose.
 
 After queueing, check `next_transition` in `get_state`: the real style, the tempo change and whether the keys match.
-If it shows a problem, `clear_queue` and queue again. Say what `latest_transition` reports, not what you asked for.
+If it has a `note` or shows a problem, `clear_queue` and queue again. Say what `latest_transition` reports, not what you asked for.
 
 ## While it runs
 

@@ -216,7 +216,7 @@ struct AutoMixTests {
         #expect(sections.map(\.bars) == [4, 8, 4, 4, 4])
     }
 
-    @Test(arguments: [MixStyle.bassSwap, .tempoRide, .echo, .cut])
+    @Test(arguments: [MixStyle.bassSwap, .tempoRide, .echo, .cut, .eqSwap, .longBlend, .doubleDrop, .loopOut, .buildDrop, .chop])
     func leavesAndLandsWhereAsked(style: MixStyle) async throws {
         let first = try await track(bpm: 120), second = try await track(bpm: 126, firstBeat: 0.3)
         let land = 0.3 + 32 * 60 / 126.0
@@ -275,6 +275,126 @@ struct AutoMixTests {
                 #expect(moves.old.filter == 0 || moves.new.low == 0)
             }
         }
+    }
+
+    @Test(arguments: Array(stride(from: 8.0, through: 128, by: 4)))
+    func builtInPlansAreValidAndSoundRight(beats: Double) throws {
+        let plans = MixStyle.allCases.compactMap { $0.plan(beats: beats) }
+        #expect(plans.count == 8)
+        for plan in plans {
+            try plan.validate()
+            // A build-up is meant to go without bass, for as long as it is.
+            #expect(plan.warnings.allSatisfy { $0.hasPrefix("Neither") })
+            #expect(plan.moves(at: 0).fader == 0 && plan.moves(at: beats) == .init(fader: 1))
+        }
+        #expect(MixStyle.eqSwap.plan(beats: beats)!.warnings.isEmpty)
+    }
+
+    /// The examples that agents learn from.
+    @Test func examplesInTheSkillWork() throws {
+        struct Example: Decodable { let beats: Double, handover: Double, moves: [TransitionPlan.Move], loops: [[Double]]? }
+        let file = URL(filePath: #filePath).appending(path: "../../../../.claude/skills/dj-mix/custom-transitions.md").standardized
+        let blocks = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "```json").dropFirst()
+        #expect(blocks.count == 5)
+        for block in blocks {
+            let json = block.components(separatedBy: "```")[0]
+            let example = try JSONDecoder().decode(Example.self, from: Data(json.utf8))
+            let plan = TransitionPlan(beats: example.beats, handover: example.handover, moves: example.moves, loops: example.loops ?? [])
+            try plan.validate()
+            #expect(plan.warnings == [], "\(plan.warnings) \(json)")
+        }
+    }
+
+    @Test func refusesPlansItCannotPerformAndWarnsAboutRiskyOnes() async throws {
+        let id = try await track(bpm: 120)
+        let fader = TransitionPlan.Move(control: "fader", points: [[0, 0], [16, 1]])
+        func plan(_ moves: [TransitionPlan.Move], beats: Double = 16, handover: Double = 8, loops: [[Double]] = []) -> TransitionPlan {
+            TransitionPlan(beats: beats, handover: handover, moves: moves, loops: loops)
+        }
+        for bad in [
+            plan([]), plan([fader, fader]), plan([fader], beats: 200), plan([fader], handover: 7), plan([fader], handover: 20),
+            plan([fader, .init(control: "old.volume", points: [[0, 1]])]), plan([fader, .init(control: "new.low", points: [[0, 1]])]),
+            plan([fader, .init(control: "new.low", points: [[4, 0], [2, 0]])]), plan([fader, .init(control: "new.low", points: [[4]])]),
+            plan([fader, .init(control: "new.low", points: [])]), plan([fader, .init(control: "tempo", points: [[0, .nan]])]),
+            plan([fader, .init(control: "old.echo", points: [[0, 0]]), .init(control: "old.reverb", points: [[0, 0]])]),
+            plan([fader], loops: [[0, 3]]), plan([fader], loops: [[16, 4]]),
+        ] {
+            #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: id, style: .custom, plan: bad)) }
+        }
+        #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: id, style: .custom)) }
+        #expect(throws: AutoMixer.Problem.self) { try mixer.add(MixStep(trackID: id, style: .filter, plan: plan([fader]))) }
+        #expect(mixer.queue.isEmpty)
+
+        let both = plan([.init(control: "fader", points: [[0, 0.5]])]).warnings
+        #expect(both.contains { $0.contains("bass in") } && both.contains { $0.hasPrefix("fader jumps") })
+        let silent = ["vocals", "drums", "bass", "other"].map { TransitionPlan.Move(control: "old.\($0)", points: [[0, 0]]) }
+        #expect(plan(silent + [.init(control: "fader", points: [[0, 0], [15, 0], [16, 1]])]).warnings.contains { $0.contains("heard") })
+    }
+
+    @Test func performsACustomPlan() async throws {
+        let first = try await track(bpm: 120), second = try await track(bpm: 126)
+        dj.perform(.setEffectAmount(.a, 0.8))
+        let plan = TransitionPlan(beats: 16, handover: 8, moves: [
+            .init(control: "fader", points: [[0, 0], [4, 0.5], [12, 0.5], [16, 1]]),
+            .init(control: "new.low", points: [[0, -1], [8, -1], [8, 0]]),
+            .init(control: "old.high", points: [[0, 0], [8, -0.8]]),
+            .init(control: "old.echo", points: [[8, 0], [12, 0.4]]),
+        ], loops: [[4, 2], [8, 0]])
+        try mixer.add(MixStep(trackID: first, entryAt: 0))
+        try mixer.add(MixStep(trackID: second, style: .custom, leaveAt: 8, landAt: 240 / 126.0 * 2, plan: plan))
+        try await run(upTo: 12) { (mixer.progress?.beat ?? 0) >= 6 }
+        #expect(mixer.progress?.style == .custom && mixer.progress?.handover == 8)
+        #expect(abs(dj.position(.b) - 6 * 60 / 126.0) < 0.1)
+        #expect(dj.deck(.a).loop != nil && dj.deck(.a).loopBeats == 2 && dj.crossfader == 0)
+        #expect(dj.deck(.b).eq[.low] == -1 && abs(dj.deck(.a).eq[.high]! + 0.6) < 0.05)
+        try await run(upTo: 5) { (mixer.progress?.beat ?? 0) >= 12 }
+        #expect(dj.deck(.a).loop == nil && dj.deck(.b).eq[.low] == 0)
+        #expect(dj.deck(.a).effects == [.echo] && abs(dj.deck(.a).effectAmount - 0.4) < 0.001)
+        try await run(upTo: 5) { !mixer.isInTransition }
+        #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.8 && dj.deck(.a).loopBeats == 4)
+        #expect(dj.crossfader == 1 && !dj.deck(.a).isPlaying && dj.deck(.b).isPlaying)
+        // Replays keep the curves.
+        let saved = try JSONDecoder().decode(AutoMixer.SavedMix.self, from: JSONEncoder().encode(mixer.history[0]))
+        #expect(saved.steps.last?.plan == plan)
+    }
+
+    @Test func stemStylesFallBackWithoutStems() async throws {
+        let first = try await track(bpm: 120), second = try await track(bpm: 120)
+        try mixer.add(MixStep(trackID: first, entryAt: 0))
+        try mixer.add(MixStep(trackID: second, style: .drumSwap, beats: 8, leaveAt: 8, landAt: 4))
+        try await run(upTo: 5) { mixer.next != nil }
+        #expect(mixer.next?.style == .bassSwap && mixer.next?.lacksStems == true)
+        try await run(upTo: 15) { mixer.played.count == 2 && !mixer.isInTransition }
+        #expect(dj.deck(.b).isPlaying)
+    }
+
+    @Test func agentsCheckAndQueueCustomTransitions() async throws {
+        let first = try await track(bpm: 120, seconds: 40), second = try await track(bpm: 126, seconds: 40)
+        let server = AgentServer(dj: dj)
+        var args = AgentRequest.Arguments()
+        (args.style, args.beats) = ("chop", 32)
+        let curves = await server.handle(AgentRequest(tool: "get_transition_curves", arguments: args))
+        #expect(!curves.isError && curves.text.contains(#""control":"fader""#))
+        args.style = "bass_swap"
+        #expect(await server.handle(AgentRequest(tool: "get_transition_curves", arguments: args)).isError)
+
+        (args.track_id, args.from_track_id, args.leave_at, args.land_at) = (second, first, 16, 15.2)
+        let check = await server.handle(AgentRequest(tool: "check_transition", arguments: args))
+        #expect(check.text.contains(#""leave_at":16,"#) && check.text.contains(#""start_at":8,"#), "\(check.text)")
+        #expect(check.text.contains(#""tempo_change_percent":5,"#) && check.text.contains(#""timeline":[{"#))
+        args.leave_at = 38
+        #expect(await server.handle(AgentRequest(tool: "check_transition", arguments: args)).text.contains("old track ends"))
+
+        (args.style, args.leave_at) = ("custom", 16)
+        #expect(await server.handle(AgentRequest(tool: "queue_track", arguments: args)).isError)
+        args.handover = 16
+        args.moves = [.init(control: "fader", points: [[0, 0.5], [32, 1]])]
+        let queued = await server.handle(AgentRequest(tool: "queue_track", arguments: args))
+        #expect(queued.text.contains(#""style":"custom""#) && queued.text.contains("Both tracks have their bass in"))
+        args.style = "drum_swap"
+        (args.handover, args.moves) = (nil, nil)
+        #expect(await server.handle(AgentRequest(tool: "queue_track", arguments: args)).text.contains("needs Stems"))
+        #expect(await server.handle(AgentRequest(tool: "get_track", arguments: args)).text.contains(#""bar_seconds":1.905"#))
     }
 
     @Test func loopRollShrinksTheLoopAndDropsOnTheBeat() async throws {

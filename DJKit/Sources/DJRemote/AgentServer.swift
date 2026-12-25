@@ -9,6 +9,7 @@ import Foundation
 public final class AgentServer {
     private let dj: DJController
     private var mixer: AutoMixer { dj.autoMixer }
+    private var analyses: [Track.ID: Cached] = [:]
 
     public init(dj: DJController) { self.dj = dj }
 
@@ -43,14 +44,14 @@ public final class AgentServer {
         case "search_library": return try search(arguments)
         case "get_track": return try await describe(try track(arguments))
         case "queue_track":
-            guard let style = MixStyle(rawValue: arguments.style ?? MixStyle.auto.rawValue) else {
-                throw Failure(errorDescription: "style must be one of: \(MixStyle.allCases.map(\.rawValue).joined(separator: ", ")).")
+            let step = try step(arguments)
+            if let plan = step.plan ?? step.style.plan(beats: 32), plan.usesStems, !dj.stemsEnabled {
+                throw Failure(errorDescription: "This transition needs Stems. Ask the user to turn it on beside REC, or use another style.")
             }
-            try mixer.add(MixStep(
-                trackID: try track(arguments).id, style: style, beats: arguments.beats,
-                startAt: arguments.start_at, entryAt: arguments.entry_at,
-                leaveAt: arguments.leave_at, landAt: arguments.land_at, playSeconds: arguments.play_seconds))
-            return state()
+            try mixer.add(step)
+            return state(warnings: step.plan?.warnings)
+        case "get_transition_curves": return try curves(arguments)
+        case "check_transition": return try await check(arguments)
         case "mix_now":
             try mixer.mixNow()
             return state()
@@ -108,6 +109,10 @@ public final class AgentServer {
         let next_transition: Transition?, latest_transition: Transition?
         let played_track_ids: [Int64]
         let last_problem: String?
+        /// Whether the user turned Stems on. Styles that move stems need it.
+        let stems_enabled: Bool
+        /// About the custom transition just queued.
+        let warnings: [String]?
     }
 
     private struct Transition: Encodable {
@@ -115,16 +120,19 @@ public final class AgentServer {
         let style: String, beats: Int
         let start_at: Double, leave_at: Double, land_at: Double
         let tempo_change_percent: Double?, keys_match: Bool?
+        /// Present if another style takes over because stems are not loaded.
+        let note: String?
 
         init(_ outline: AutoMixer.Outline) {
             (from_track_id, to_track_id) = (outline.from, outline.to)
             (style, beats) = (outline.style.rawValue, Int(outline.beats))
             (start_at, leave_at, land_at) = (rounded(outline.start), rounded(outline.leave), rounded(outline.land))
             (tempo_change_percent, keys_match) = (outline.tempoChange.map { rounded($0 * 100) }, outline.keysMatch)
+            note = outline.lacksStems ? "Stems are not loaded for both tracks, so bass_swap takes the place of the planned style." : nil
         }
     }
 
-    private func state() -> State {
+    private func state(warnings: [String]? = nil) -> State {
         let playing = DeckID.allCases.first { dj.deck($0).isPlaying }
         return State(
             control: mixer.control == .mixing ? "agent" : mixer.control.rawValue,
@@ -143,7 +151,7 @@ public final class AgentServer {
             },
             next_transition: mixer.next.map(Transition.init), latest_transition: mixer.latest.map(Transition.init),
             played_track_ids: mixer.played,
-            last_problem: mixer.lastProblem)
+            last_problem: mixer.lastProblem, stems_enabled: dj.stemsEnabled, warnings: warnings)
     }
 
     private struct Results: Encodable { let total: Int, tracks: [TrackInfo] }
@@ -182,38 +190,138 @@ public final class AgentServer {
         struct Section: Encodable {
             let at: Double, until: Double, bars: Int, kind: String, changes: [String]
             let bass: Int, mids: Int, highs: Int
-            /// Share of the section with vocals, 0...10. Missing unless stems were prepared for the track.
-            let vocals: Int?
+            /// Share of the section with vocals and with drums, 0...10. Missing unless stems were prepared for the track.
+            let vocals: Int?, drums: Int?
         }
         let track: TrackInfo
         let first_beat: Double?
         let phrase_start: Double?
+        /// Length of a bar, to work out times.
+        let bar_seconds: Double?
+        let sound_ends: Double?
         let hot_cues: [Double]
         /// Where the bass comes in hard, and where it falls away.
         let drops: [Double], breakdowns: [Double]
+        let stems_prepared: Bool
+        /// Start and end of each sung or spoken stretch. Missing without stems.
+        let vocal_lines: [[Double]]?
         /// Missing if the BPM is unknown.
         let sections: [Section]?
     }
 
+    private struct Cached { let grid: BeatGrid, analysis: TrackAnalysis, date: Date }
+
+    /// Nil if the BPM is unknown.
+    private func analysis(_ track: Track) async throws -> TrackAnalysis? {
+        guard let grid = track.beatGrid else { return nil }
+        // Stems may have been prepared since.
+        if let known = analyses[track.id], known.grid == grid, known.analysis.vocals != nil || known.date.timeIntervalSinceNow > -60 {
+            return known.analysis
+        }
+        let url = track.url, cache = dj.stemCache
+        let result = try await Task.detached { try TrackAnalysis(url: url, grid: grid, stems: cache) }.value
+        if analyses.count >= 200 { analyses.removeAll() }
+        analyses[track.id] = Cached(grid: grid, analysis: result, date: Date())
+        return result
+    }
+
     private func describe(_ track: Track) async throws -> Details {
-        let url = track.url, grid = track.beatGrid, cache = dj.stemCache
-        let (map, sections) = try await Task.detached { () throws -> (SongMap?, [Details.Section]?) in
-            guard let grid else { return (nil, nil) }
-            let loaded = try LoadedTrack(url: url)
-            let map = SongMap(waveform: loaded.detail, grid: grid)
-            let vocals = try? loaded.cachedStems(in: cache).map(VocalActivity.init)
-            func level(_ value: Double) -> Int { Int((value * 10).rounded()) }
-            return (map, try loaded.sections(map, bpm: grid.bpm).map {
-                Details.Section(
-                    at: rounded($0.start), until: rounded($0.end), bars: $0.bars, kind: $0.kind.rawValue,
-                    changes: $0.changes.map(\.rawValue), bass: level($0.bass), mids: level($0.mids), highs: level($0.highs),
-                    vocals: (vocals?.share(from: $0.start, to: $0.end)).map(level))
-            })
-        }.value
+        let known = try await analysis(track), map = known?.map
         return Details(
             track: TrackInfo(track), first_beat: track.firstBeat.map(rounded), phrase_start: map.map { rounded($0.phraseStart) },
+            bar_seconds: track.beatGrid.map { (240 / $0.bpm * 1000).rounded() / 1000 }, sound_ends: map.map { rounded($0.end) },
             hot_cues: track.hotCues.values.sorted().map(rounded),
-            drops: map?.drops.map(rounded) ?? [], breakdowns: map?.breakdowns.map(rounded) ?? [], sections: sections)
+            drops: map?.drops.map(rounded) ?? [], breakdowns: map?.breakdowns.map(rounded) ?? [],
+            stems_prepared: known?.vocals != nil, vocal_lines: known?.vocals?.lines.map { $0.map(rounded) },
+            sections: known.map { known in
+                known.sections.map { part in
+                    Details.Section(
+                        at: rounded(part.start), until: rounded(part.end), bars: part.bars, kind: part.kind.rawValue,
+                        changes: part.changes.map(\.rawValue), bass: level(part.bass), mids: level(part.mids), highs: level(part.highs),
+                        vocals: known.vocals.map { level($0.share(from: part.start, to: part.end)) },
+                        drums: known.drums.map { level($0.share(from: part.start, to: part.end)) })
+                }
+            })
+    }
+
+    // MARK: Planning
+
+    private struct Curves: Encodable {
+        let style: String, beats: Double, handover: Double, moves: [TransitionPlan.Move], loops: [[Double]]
+    }
+
+    private struct Check: Encodable {
+        struct Part: Encodable {
+            let at: Double, section: String, bass: Int, mids: Int, highs: Int, vocals: Int?, level: Int
+
+            init(_ part: TransitionCheck.Part) {
+                (at, section) = (rounded(part.at), part.section?.kind.rawValue ?? "silence")
+                (bass, mids, highs) = (AgentServer.level(part.section?.bass), AgentServer.level(part.section?.mids), AgentServer.level(part.section?.highs))
+                (vocals, level) = (part.vocals.map(AgentServer.level), AgentServer.level(part.level))
+            }
+        }
+        struct Slot: Encodable { let beat: Double, old: Part, new: Part }
+        let beats: Double, handover: Double
+        let start_at: Double, leave_at: Double, entry_at: Double, land_at: Double
+        let tempo_change_percent: Double, keys_match: Bool?
+        let warnings: [String]
+        let timeline: [Slot]
+    }
+
+    private nonisolated static func level(_ value: Double?) -> Int { Int(((value ?? 0) * 10).rounded()) }
+    private func level(_ value: Double) -> Int { Self.level(value) }
+
+    private func step(_ arguments: AgentRequest.Arguments) throws -> MixStep {
+        guard let style = MixStyle(rawValue: arguments.style ?? MixStyle.auto.rawValue) else {
+            throw Failure(errorDescription: "style must be one of: \(MixStyle.allCases.map(\.rawValue).joined(separator: ", ")).")
+        }
+        var plan: TransitionPlan?
+        if style == .custom {
+            guard let beats = arguments.beats, let handover = arguments.handover, let moves = arguments.moves else {
+                throw Failure(errorDescription: "custom needs beats, handover and moves. See get_transition_curves for examples.")
+            }
+            plan = TransitionPlan(
+                beats: Double(beats), handover: handover, moves: moves.map { .init(control: $0.control, points: $0.points) },
+                loops: arguments.loops ?? [])
+        } else if arguments.moves != nil || arguments.loops != nil || arguments.handover != nil {
+            throw Failure(errorDescription: "handover, moves and loops only work with style custom.")
+        }
+        return MixStep(
+            trackID: try track(arguments).id, style: style, beats: plan == nil ? arguments.beats : nil,
+            startAt: arguments.start_at, entryAt: arguments.entry_at,
+            leaveAt: arguments.leave_at, landAt: arguments.land_at, playSeconds: arguments.play_seconds, plan: plan)
+    }
+
+    private func curves(_ arguments: AgentRequest.Arguments) throws -> Curves {
+        let beats = Double(arguments.beats ?? 32)
+        guard (8...128).contains(beats), beats.truncatingRemainder(dividingBy: 4) == 0 else {
+            throw Failure(errorDescription: "beats must be whole bars, from 8 to 128.")
+        }
+        guard let style = arguments.style.flatMap(MixStyle.init(rawValue:)), let plan = style.plan(beats: beats) else {
+            let names = MixStyle.allCases.filter { $0.plan(beats: 32) != nil }.map(\.rawValue)
+            throw Failure(errorDescription: "Curves are available for: \(names.joined(separator: ", ")).")
+        }
+        return Curves(style: style.rawValue, beats: beats, handover: plan.handover, moves: plan.moves, loops: plan.loops)
+    }
+
+    private func check(_ arguments: AgentRequest.Arguments) async throws -> Check {
+        guard let id = arguments.from_track_id, let from = dj.library.track(id) else {
+            throw Failure(errorDescription: "from_track_id must be an id from search_library.")
+        }
+        let to = try track(arguments), step = try step(arguments)
+        guard let old = try await analysis(from), let new = try await analysis(to), let a = from.beatGrid, let b = to.beatGrid else {
+            throw Failure(errorDescription: "BPM is unknown for one of the tracks, so they cannot overlap on the beat.")
+        }
+        let check = try mixer.check(step, after: old, into: new)
+        let ratio = (check.land - check.entry) > 0 ? (check.leave - check.start) / (check.land - check.entry) : nil
+        var match: Bool?
+        if let one = from.key, let two = to.key { match = one.matches(two) }
+        return Check(
+            beats: check.beats, handover: check.handover, start_at: rounded(check.start), leave_at: rounded(check.leave),
+            entry_at: rounded(check.entry), land_at: rounded(check.land),
+            tempo_change_percent: rounded(((ratio ?? b.bpm / a.bpm) - 1) * 100), keys_match: match,
+            warnings: check.warnings + (check.beats > 16 && match == false ? ["The keys clash. Use 16 beats, or keep the melodies apart."] : []),
+            timeline: check.slots.map { .init(beat: $0.beat, old: .init($0.old), new: .init($0.new)) })
     }
 }
 

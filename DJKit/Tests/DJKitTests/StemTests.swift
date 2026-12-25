@@ -132,6 +132,46 @@ struct StemTests {
         #expect(dj.deck(.b).stemGains.values.allSatisfy { $0 == 1 })
     }
 
+    @Test func plansMoveStemsAndBringThemBack() async throws {
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let cache = StemCache(directory: cacheRoot)
+        let url = try fixture(seconds: 10)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try LoadedTrack(url: url)
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        try Data(count: source.header.pointee.frames * 24).write(to: cache.file(for: source))
+        let engine = try MixEngine(offline: true), library = try Library(path: ":memory:")
+        let dj = DJController(engine: engine, library: library, stemCache: cache)
+        await library.importFiles([url])
+        await library.waitForAnalysis()
+        let id = try #require(library.track(at: url)?.id)
+        library.setBPM(120, for: id)
+        library.setFirstBeat(0, for: id)
+        dj.setStemsEnabled(true)
+        let mixer = dj.autoMixer
+        try mixer.add(MixStep(trackID: id, entryAt: 0))
+        try mixer.add(MixStep(trackID: id, style: .drumSwap, beats: 8, startAt: 2, entryAt: 0))
+        func run(until done: () -> Bool) async throws {
+            for _ in 0..<200 where !done() {
+                dj.refresh()
+                for deck in DeckID.allCases {
+                    await dj.waitForLoad(deck)
+                    await dj.waitForSeparation(deck)
+                }
+                _ = try engine.renderOffline(frames: 2205)
+            }
+        }
+        try await run { (mixer.progress?.beat ?? 0) >= 2 }
+        #expect(mixer.progress?.style == .drumSwap && mixer.latest?.lacksStems == false)
+        #expect(dj.deck(.b).stemGains == [.vocals: 1, .drums: 0, .bass: 0, .other: 1])
+        #expect(dj.deck(.a).stemGains.values.allSatisfy { $0 == 1 })
+        try await run { (mixer.progress?.beat ?? 0) >= 5 }
+        #expect(dj.deck(.a).stemGains == [.vocals: 1, .drums: 0, .bass: 0, .other: 1])
+        #expect(dj.deck(.b).stemGains.values.allSatisfy { $0 == 1 })
+        try await run { !mixer.isInTransition }
+        #expect(dj.deck(.a).stemGains.values.allSatisfy { $0 == 1 } && dj.deck(.b).isPlaying)
+    }
+
     @Test func batchUsesCacheAndSurvivesUnavailableTracks() async throws {
         defer { try? FileManager.default.removeItem(at: cacheRoot) }
         let cache = StemCache(directory: cacheRoot)

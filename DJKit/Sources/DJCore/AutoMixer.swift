@@ -20,14 +20,17 @@ public struct MixStep: Identifiable, Sendable, Equatable, Codable {
     public let landAt: Double?
     /// About how long this track plays before the next one takes over. Nil uses the app preference.
     public let playSeconds: Double?
+    /// The curves of a `custom` transition. They also set its length.
+    public let plan: TransitionPlan?
 
     public init(
         trackID: Track.ID, style: MixStyle = .auto, beats: Int? = nil, startAt: Double? = nil, entryAt: Double? = nil,
-        leaveAt: Double? = nil, landAt: Double? = nil, playSeconds: Double? = nil
+        leaveAt: Double? = nil, landAt: Double? = nil, playSeconds: Double? = nil,
+        plan: TransitionPlan? = nil
     ) {
         (self.trackID, self.style, self.beats) = (trackID, style, beats)
         (self.startAt, self.entryAt, self.playSeconds) = (startAt, entryAt, playSeconds)
-        (self.leaveAt, self.landAt) = (leaveAt, landAt)
+        (self.leaveAt, self.landAt, self.plan) = (leaveAt, landAt, plan)
     }
 }
 
@@ -51,6 +54,11 @@ public final class AutoMixer {
     private struct Plan: Equatable {
         let style: MixStyle
         let beats: Double
+        /// Beat on which the new track takes over.
+        let handover: Double
+        let curves: TransitionPlan?
+        /// Planned without the stems it asked for, as they are not loaded. Plan again once they are.
+        var awaitsStems: Bool
         /// In the playing track.
         var start: Double
         /// In the new track: where it starts, and where it takes over.
@@ -67,6 +75,8 @@ public final class AutoMixer {
         let oldTempo: Double
         /// The user's loop length on the old deck.
         let loopBeats: Double
+        /// The user's effect strengths.
+        let effectAmounts: [DeckID: Double]
         /// Echo starts the new track at the end. Until then the old one keeps the time.
         var isNewRunning: Bool
         var to: DeckID { from.other }
@@ -94,6 +104,8 @@ public final class AutoMixer {
         public let tempoChange: Double?
         /// Nil if a key is unknown.
         public let keysMatch: Bool?
+        /// The transition needs stems that are not loaded, so another style takes its place.
+        public let lacksStems: Bool
     }
 
     /// Seconds a track plays unless the agent asks for something else.
@@ -122,6 +134,7 @@ public final class AutoMixer {
     public private(set) var changes = 0
     public private(set) var lastProblem: String?
     @ObservationIgnored private var vocalMoves: [DeckID: Double] = [:]
+    @ObservationIgnored private var stemMoves: [DeckID: [Stem: Double]] = [:]
     private var transition: Transition? {
         didSet { if transition == nil { progress = nil } }
     }
@@ -195,7 +208,7 @@ public final class AutoMixer {
         let style = plan?.style ?? .auto
         history[0].steps.append(MixStep(trackID: step.trackID, style: style,
             beats: plan.map { Int($0.beats) }, startAt: plan?.start, entryAt: entry,
-            playSeconds: step.playSeconds ?? dj.defaultPlaySeconds))
+            playSeconds: step.playSeconds ?? dj.defaultPlaySeconds, plan: style == .custom ? step.plan : nil))
         do {
             let data = try JSONEncoder().encode(history)
             dj.library.saveMixHistory(String(decoding: data, as: UTF8.self))
@@ -229,6 +242,8 @@ public final class AutoMixer {
     public func add(_ step: MixStep) throws -> MixStep {
         try requireControl()
         guard let track = dj.library.track(step.trackID) else { throw Problem("No track with id \(step.trackID).") }
+        guard (step.style == .custom) == (step.plan != nil) else { throw Problem("Give moves together with style custom.") }
+        try step.plan?.validate()
         if step.style != .cut, let beats = step.beats, !(4...128).contains(beats) { throw Problem("beats must be 4 to 128.") }
         if let seconds = step.playSeconds, !(15...3600).contains(seconds) { throw Problem("play_seconds must be 15 to 3600.") }
         for seconds in [step.startAt, step.entryAt, step.leaveAt, step.landAt].compactMap(\.self) where !seconds.isFinite || seconds < 0 {
@@ -240,7 +255,7 @@ public final class AutoMixer {
             throw Problem("\(step.landAt == nil ? "entry_at" : "land_at") is past the end of the track.")
         }
         let before = queue.last.flatMap { dj.library.track($0.trackID) } ?? audibleDeck.flatMap(dj.track(on:))
-        if step.style.matchesBeats, let before { try requireMatch(before, track, for: step.style) }
+        if step.style.matchesBeats, let before { try requireMatch(before, track, for: step.style, rides: step.plan?.ridesTempo ?? false) }
         var step = step
         step.id = nextID
         nextID += 1
@@ -258,6 +273,7 @@ public final class AutoMixer {
             throw Problem("The next track is still loading. Try again in a moment.")
         }
         plan!.start = nextBar(deck)
+        plan!.awaitsStems = false
     }
 
     public func clearQueue() throws {
@@ -270,6 +286,8 @@ public final class AutoMixer {
         try requireControl()
         endAccent()
         restoreVocals()
+        restoreStems()
+        if let transition { restoreEffectAmounts(transition) }
         dropQueue()
         transition = nil
         for deck in DeckID.allCases { dj.perform(.pause(deck)) }
@@ -289,13 +307,14 @@ public final class AutoMixer {
         }
     }
 
-    private func requireMatch(_ a: Track, _ b: Track, for style: MixStyle) throws {
+    private func requireMatch(_ a: Track, _ b: Track, for style: MixStyle, rides: Bool) throws {
+        let limit = rides ? MixStyle.tempoRide.widestStretch : style.widestStretch
         guard let stretch = stretch(a, b) else { throw Problem("BPM is unknown for one of the tracks. Use auto, echo or cut.") }
-        guard stretch <= style.widestStretch else {
+        guard stretch <= limit else {
             let ride = stretch <= MixStyle.tempoRide.widestStretch ? "tempo_ride, " : ""
             throw Problem("""
             \(Int(a.bpm!.rounded())) and \(Int(b.bpm!.rounded())) BPM are too far apart for \(style.rawValue) \
-            (\(Int((stretch * 100).rounded()))%, limit \(Int(style.widestStretch * 100))%). Use auto, \(ride)echo or cut, or pick a closer track.
+            (\(Int((stretch * 100).rounded()))%, limit \(Int(limit * 100))%). Use auto, \(ride)echo or cut, or pick a closer track.
             """)
         }
     }
@@ -321,6 +340,7 @@ public final class AutoMixer {
     public func handBack() {
         guard control == .user else { return }
         restoreVocals()
+        restoreStems()
         endAccent()
         for deck in DeckID.allCases {
             dj.perform(.setReverse(deck, false))
@@ -358,6 +378,7 @@ public final class AutoMixer {
         if dj.crossfader != side {
             dj.perform(.setCrossfader(dj.crossfader + (side - dj.crossfader).clamped(to: -0.025...0.025)))
         }
+        if let plan, plan.awaitsStems, hasStems(for: step, from: old) { self.plan = nil }
         let plan = plan ?? makePlan(step, from: old)
         self.plan = plan
         // On time to the sample for hard starts; soft ones may begin a moment late, as they are silent at first.
@@ -499,9 +520,13 @@ public final class AutoMixer {
         let usual = step.style == .auto && style != .tempoRide && keysClash(on: old) ? 16 : style.usualBeats
         // The grid may have changed since the track was queued.
         if style.matchesBeats, !dj.canSync(new) { style = .echo }
-        let beats = style == .cut ? 0 : Double(step.beats ?? usual)
+        let beats = style == .cut ? 0 : style == .custom ? step.plan!.beats : Double(step.beats ?? usual)
+        let lacksStems = style.matchesBeats && !hasStems(for: step, from: old)
+        if lacksStems { style = .bassSwap }
+        let curves = style == .custom ? step.plan : style.plan(beats: beats)
+        let handover = curves?.handover ?? style.handover * beats
         let period = 60 / (dj.trackBPM(old) ?? 120)
-        let before = style.handover * beats * period
+        let before = handover * period
 
         let earliest = nextBar(old)
         let start: Double
@@ -511,27 +536,37 @@ public final class AutoMixer {
             start = max(snap(wanted, on: old) - before, earliest)
         } else {
             let current = floor?.deck == old ? floor : nil
-            let exit = songMap(old).exit(
-                since: current?.since ?? 0, playing: current?.seconds ?? dj.defaultPlaySeconds, earliest: earliest + before,
-                tail: (1 - style.handover) * beats * period)
+            let map = songMap(old), since = current?.since ?? 0, seconds = current?.seconds ?? dj.defaultPlaySeconds
+            let tail = (beats - handover) * period
+            // Two drops need one in the old track as well.
+            let drop = style != .doubleDrop ? nil : map.drops
+                .filter { $0 >= earliest + before && $0 <= map.end - tail }.min { abs($0 - since - seconds) < abs($1 - since - seconds) }
+            let exit = drop ?? map.exit(since: since, playing: seconds, earliest: earliest + before, tail: tail)
             start = max((exit ?? 0) - before, earliest)
         }
 
         let map = songMap(new)
         // Echo and cut start the new track at the handover, the others let it run up to it.
-        let runUp = style.matchesBeats ? style.handover * beats / beatRate(new, from: old) : 0
+        let runUp = style.matchesBeats ? handover / beatRate(new, from: old) : 0
         var entry = step.entryAt.map { style.matchesBeats ? snap($0, on: new) : $0 } ?? max(map.peak - runUp, map.firstBar)
         if let wanted = step.landAt {
             entry = style.matchesBeats ? snap(wanted, on: new) - runUp : wanted
             // Too early in the track for the whole way in: take over some bars later.
             let bar = Self.beatsPerBar * 60 / (dj.trackBPM(new) ?? 120)
             if entry < 0 { entry += (-entry / bar - 0.001).rounded(.up) * bar }
-        } else if step.entryAt == nil, [.loopRoll, .tempoRide].contains(style), map.peak - runUp < map.firstBar {
+        } else if step.entryAt == nil, style.matchesBeats, handover > beats / 2, map.peak - runUp < map.firstBar {
             // The drop comes too early for a long way in: land on the next four-bar block instead.
             let block = 16 * 60 / (dj.trackBPM(new) ?? 120)
             entry = map.phraseStart + ((map.firstBar + runUp - map.phraseStart) / block - 0.001).rounded(.up) * block - runUp
         }
-        return Plan(style: style, beats: beats, start: start, entry: entry, landing: entry + runUp, phraseStart: map.phraseStart)
+        return Plan(
+            style: style, beats: beats, handover: handover, curves: curves, awaitsStems: lacksStems, start: start, entry: entry, landing: entry + runUp, phraseStart: map.phraseStart)
+    }
+
+    /// Whether the stems this transition moves are loaded. True if it moves none.
+    private func hasStems(for step: MixStep, from old: DeckID) -> Bool {
+        guard let curves = step.plan ?? step.style.plan(beats: 32) else { return true }
+        return [(old, true), (old.other, false)].allSatisfy { !curves.needsStems(old: $0.1) || !dj.deck($0.0).stemGains.isEmpty }
     }
 
     private func outline(_ step: MixStep, _ plan: Plan, from old: DeckID) -> Outline {
@@ -541,8 +576,8 @@ public final class AutoMixer {
         if let one = a?.key, let two = b?.key { match = one.matches(two) }
         return Outline(
             from: a?.id, to: step.trackID, style: plan.style, beats: plan.beats, start: plan.start,
-            leave: plan.start + plan.style.handover * plan.beats * 60 / (dj.trackBPM(old) ?? 120), land: plan.landing,
-            tempoChange: change, keysMatch: match)
+            leave: plan.start + plan.handover * 60 / (dj.trackBPM(old) ?? 120), land: plan.landing,
+            tempoChange: change, keysMatch: match, lacksStems: plan.awaitsStems)
     }
 
     /// Keeps the beat going whenever the tempos allow it. Tricks that interrupt it are left to whoever plans the set.
@@ -589,6 +624,7 @@ public final class AutoMixer {
         }
         let transition = Transition(
             step: step, plan: plan, from: old, beatRate: rate, oldTempo: dj.deck(old).tempo, loopBeats: dj.deck(old).loopBeats,
+            effectAmounts: [old: dj.deck(old).effectAmount, new: dj.deck(new).effectAmount],
             isNewRunning: plan.style.matchesBeats)
         apply(transition, at: 0)
         if transition.isNewRunning { dj.perform(.play(new)) }
@@ -605,8 +641,8 @@ public final class AutoMixer {
         let plan = transition.plan, old = transition.from, new = transition.to
         if transition.isNewRunning {
             let beat = (dj.position(new) - plan.entry) * transition.beatRate
-            // A loop roll ends with a hard switch, which must not come late.
-            let early = plan.style == .loopRoll ? Self.lead * transition.beatRate : 0
+            // A transition that ends with the drop must not come late.
+            let early = plan.handover == plan.beats ? Self.lead * transition.beatRate : 0
             if dj.deck(new).isPlaying, beat < plan.beats - early { return apply(transition, at: max(beat, 0)) }
         } else {
             let bpm = dj.trackBPM(old) ?? 120
@@ -622,6 +658,8 @@ public final class AutoMixer {
         if dj.deck(old).loop != nil { dj.perform(.toggleLoop(old)) }
         dj.perform(.setLoopBeats(old, transition.loopBeats))
         resetMixer(old)
+        if plan.curves != nil { for effect in dj.deck(new).effects { dj.perform(.setEffect(new, effect, false)) } }
+        restoreEffectAmounts(transition)
         self.transition = nil
         changes += 1
     }
@@ -629,7 +667,8 @@ public final class AutoMixer {
     private func apply(_ transition: Transition, at beat: Double) {
         let style = transition.plan.style, beats = transition.plan.beats, old = transition.from
         let lead = Self.lead * transition.beatRate * (1 + dj.deck(transition.to).tempo)
-        let moves = style.moves(at: beat, of: beats, lead: lead)
+        let curves = transition.plan.curves
+        let moves = curves?.moves(at: beat, lead: lead) ?? style.moves(at: beat, of: beats, lead: lead)
         dj.perform(.setCrossfader(side(old) * (1 - 2 * moves.fader)))
         for (deck, channel) in [(old, moves.old), (transition.to, moves.new)] {
             for (band, value) in [(EQBand.low, channel.low), (.mid, channel.mid), (.high, channel.high)]
@@ -637,18 +676,59 @@ public final class AutoMixer {
                 dj.perform(.setEQ(deck, band, value))
             }
             if dj.deck(deck).filter != channel.filter { dj.perform(.setFilter(deck, channel.filter)) }
+            for (stem, gain) in channel.stems where dj.deck(deck).stemGains[stem].map({ $0 != gain }) ?? false {
+                dj.perform(.setStemGain(deck, stem, gain))
+                stemMoves[deck, default: [:]][stem] = gain
+            }
+            if let effect = channel.effect {
+                let isOn = channel.amount > 0.005
+                if isOn, dj.deck(deck).effectAmount != channel.amount { dj.perform(.setEffectAmount(deck, channel.amount)) }
+                if isOn != dj.deck(deck).effects.contains(effect) { dj.perform(.setEffect(deck, effect, isOn)) }
+            }
         }
-        guard beat < beats else { return restoreVocals() }
-        if let share = style.tempoShare(at: beat, of: beats) { dj.rideTempo(old, from: transition.oldTempo, share: share) }
-        if style.matchesBeats && dj.stemsEnabled { mixVocals(transition, beat: beat) }
-        if let loop = style.loop(at: beat, of: beats) {
+        guard beat < beats else {
+            restoreVocals()
+            return restoreStems()
+        }
+        if let share = curves?.tempoShare(at: beat) ?? style.tempoShare(at: beat, of: beats) { dj.rideTempo(old, from: transition.oldTempo, share: share) }
+        if style.matchesBeats && dj.stemsEnabled && !(curves?.movesVocals ?? false) { mixVocals(transition, beat: beat) }
+        if let loop = curves?.loop(at: beat) ?? style.loop(at: beat, of: beats) {
+            guard loop > 0 else {
+                if dj.deck(old).loop != nil { dj.perform(.toggleLoop(old)) }
+                return showProgress(transition, at: beat)
+            }
             if dj.deck(old).loopBeats != loop { dj.perform(.setLoopBeats(old, loop)) }
             if dj.deck(old).loop == nil { dj.perform(.toggleLoop(old)) }
         }
         if style.echoes(at: beat, of: beats), !dj.deck(old).effects.contains(.echo) {
             dj.perform(.setEffect(old, .echo, true))
         }
-        progress = Progress(style: style, from: old, beat: beat, beats: beats, handover: style.handover * beats)
+        showProgress(transition, at: beat)
+    }
+
+    private func showProgress(_ transition: Transition, at beat: Double) {
+        let plan = transition.plan
+        progress = Progress(style: plan.style, from: transition.from, beat: beat, beats: plan.beats, handover: plan.handover)
+    }
+
+    private func restoreEffectAmounts(_ transition: Transition) {
+        for (deck, amount) in transition.effectAmounts where dj.deck(deck).effectAmount != amount {
+            dj.perform(.setEffectAmount(deck, amount))
+        }
+    }
+
+    /// Brings back the stems that a plan moved, unless the user has moved them since.
+    private func restoreStems() {
+        for (deck, moves) in stemMoves {
+            for (stem, last) in moves where dj.deck(deck).stemGains[stem] == last { dj.perform(.setStemGain(deck, stem, 1)) }
+        }
+        stemMoves.removeAll()
+    }
+
+    /// A new track starts with all its stems on.
+    func forgetStemMoves(on deck: DeckID) {
+        stemMoves[deck] = nil
+        vocalMoves[deck] = nil
     }
 
     /// Keep one lead voice in front and trade it over the beat around the handover.
@@ -657,7 +737,7 @@ public final class AutoMixer {
         guard let a = dj.vocals[old], let b = dj.vocals[new] else { return }
         let incoming = transition.plan.entry + beat / transition.beatRate
         let clash = a.near(dj.position(old)) && b.near(incoming)
-        let handover = transition.plan.style.handover * transition.plan.beats
+        let handover = transition.plan.handover
         let trade = (beat - handover + 0.5).clamped(to: 0...1)
         for (deck, depth) in [(old, trade), (new, 1 - trade)] {
             // Leave manually adjusted vocals alone. Release more slowly between lines.
@@ -687,9 +767,7 @@ public final class AutoMixer {
     /// To the nearest bar line, or by another rule.
     private func snap(_ seconds: Double, on deck: DeckID, _ rule: FloatingPointRoundingRule = .toNearestOrEven) -> Double {
         guard let grid = dj.beatGrid(deck) else { return seconds }
-        let bar = Self.beatsPerBar * 60 / grid.bpm
-        let result = grid.firstBeat + ((seconds - grid.firstBeat) / bar).rounded(rule) * bar
-        return result < 0 ? result + bar : result
+        return Self.snap(seconds, to: grid, rule)
     }
 
     private func nextBar(_ deck: DeckID) -> Double { snap(dj.position(deck) + Self.lead, on: deck, .up) }

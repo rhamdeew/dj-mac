@@ -99,11 +99,20 @@ Touch any deck or mixer control to take over. Press **Let Agent Mix** to hand th
 | `bass_swap` | The new track slips in without bass, then takes the bass over |
 | `filter` | The tracks trade the bass, then the old one thins out |
 | `tempo_ride` | The old track glides to the new tempo first, for tempos 8–25% apart |
+| `eq_swap` | Highs, bass and mids change hands in quick steps |
+| `long_blend` | A long blend that trades highs, mids, then bass |
+| `double_drop` | Both tracks drop together with one bassline |
+| `loop_out` | The old track loops under the new intro, then the loop shortens |
+| `drum_swap`, `vocal_over` | New music over the old drums, or old vocals over the new track. Both need **Stems** and prepared tracks |
+| `build_drop`, `chop` | The old track thins out in reverb before the drop, or cuts between the tracks |
 | `blend`, `loop_roll`, `echo`, `cut` | A slow fade, a shrinking loop, an echo out and an instant switch, when you ask for them |
+| `custom` | Curves the agent writes itself for the fader, EQ, filter, tempo, stems, effects and loops |
 
-For each track, the agent can see its sections: where the intro, breakdowns and outro are, and where bass, mids, highs or harmony change. It can choose the exact moments to leave one track and land in the next. If you prepared stems, it also sees where the vocals are.
+The app checks that a custom transition can be performed and warns the agent about likely clashes. The agent decides whether to use it. [Examples](.claude/skills/dj-mix/custom-transitions.md) come with the skill.
 
-The agent's tools are `get_state`, `search_library`, `get_track`, `queue_track`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.
+For each track, the agent can see its sections: where the intro, breakdowns and outro are, and where bass, mids, highs or harmony change. It can choose the exact moments to leave one track and land in the next. If you prepared stems, it also sees where the vocals and drums are. `check_transition` shows both tracks side by side before anything is queued.
+
+The agent's tools are `get_state`, `search_library`, `get_track`, `check_transition`, `get_transition_curves`, `queue_track`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.
 
 ## Library and set planning
 

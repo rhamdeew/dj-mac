@@ -74,3 +74,9 @@ Later: streaming services, more than two decks.
 2. [x] Optionally import Serato Markers2 hot cues from MP3 tracks into empty slots 1–4.
 3. [x] Import numbered djay hot cues for matching local tracks from supported TSAF v3 records.
 4. [x] Import djay playlist CSV exports in order with a preview of skipped entries.
+
+## Phase 6
+
+1. [x] Eight more transition styles: EQ swap, long blend, double drop, loop out, build drop, chop, vocal over and drum swap.
+2. [x] Custom transitions: agents send curves for the fader, EQ, filter, tempo, stems, effects and loops. The app performs them.
+3. [x] Show agents bar length, vocal lines, drums and stem state, and let them check a transition before queueing it.

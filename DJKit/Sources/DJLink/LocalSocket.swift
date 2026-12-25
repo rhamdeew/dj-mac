@@ -105,6 +105,14 @@ public enum LocalSocket {
 }
 
 public struct AgentRequest: Codable, Sendable {
+    /// Curve of one mixer control, as pairs of beat and value.
+    public struct Move: Codable, Sendable {
+        public var control: String
+        public var points: [[Double]]
+
+        public init(control: String, points: [[Double]]) { (self.control, self.points) = (control, points) }
+    }
+
     public struct Arguments: Codable, Sendable {
         public var query: String?
         public var min_bpm: Double?
@@ -121,6 +129,10 @@ public struct AgentRequest: Codable, Sendable {
         public var land_at: Double?
         public var play_seconds: Double?
         public var seconds: Double?
+        public var from_track_id: Int64?
+        public var handover: Double?
+        public var moves: [Move]?
+        public var loops: [[Double]]?
 
         public init() {}
     }

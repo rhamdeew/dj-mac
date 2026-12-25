@@ -13,6 +13,39 @@ func schema(_ properties: [String: Value] = [:], required: [Value] = []) -> Valu
 
 let trackID = integer("Id from search_library")
 
+let styles: Value = ["auto", "bass_swap", "filter", "eq_swap", "long_blend", "double_drop", "loop_out", "drum_swap", "vocal_over",
+                     "build_drop", "chop", "tempo_ride", "blend", "loop_roll", "echo", "cut", "custom"]
+
+func pairs(_ description: String) -> Value {
+    ["type": "array", "description": .string(description),
+     "items": ["type": "array", "items": ["type": "number"], "minItems": 2, "maxItems": 2]]
+}
+
+/// How to overlap two tracks. Shared by queue_track and check_transition.
+let transition: [String: Value] = [
+    "beats": integer("Transition length, 4 to 128. Default 32; 64 for long_blend and double_drop, 16 for build_drop, chop and loop_roll, 8 for echo. Required for custom"),
+    "leave_at": number("Seconds into the PREVIOUS track where this one takes over, such as the start of its breakdown or outro. Overrides its play_seconds"),
+    "land_at": number("Seconds into THIS track that fall on that moment, such as a section where the bass comes in. The app starts the track early enough"),
+    "start_at": number("Instead of leave_at: seconds into the PREVIOUS track where the transition starts. Overrides its play_seconds"),
+    "entry_at": number("Instead of land_at: seconds into THIS track where it comes in. Default: so that its drop lands on the handover"),
+    "handover": integer("custom only: beat on which this track takes over, a multiple of 4. leave_at and land_at meet here"),
+    "moves": [
+        "type": "array",
+        "description": """
+        custom only: a curve for each control that moves. Must include fader (0 previous track, 1 this track). Others: tempo \
+        (0 to 1, from the previous tempo to this one), and old.X or new.X for the previous and this track, where X is \
+        low, mid, high (0 normal, -1 cut), filter (-1 only bass, 0 off, 1 only treble), vocals, drums, bass, other (stems, 1 on, 0 off) \
+        or one effect per track: echo, reverb, flanger, phaser, ping_pong (0 to 1). Controls left out stay normal. \
+        End with fader at 1 and everything new.X normal.
+        """,
+        "items": [
+            "type": "object", "required": ["control", "points"], "additionalProperties": false,
+            "properties": ["control": ["type": "string"], "points": pairs("[beat, value] in order, joined by straight lines. Two points on one beat make a jump")],
+        ],
+    ],
+    "loops": pairs("custom only: loops of the previous track as [beat, length in beats]: 16, 8, 4, 2, 1, 0.5, 0.25, or 0 to stop looping"),
+]
+
 let tools = [
     Tool(
         name: "get_state",
@@ -41,8 +74,8 @@ let tools = [
         description: """
         Shape of a track. sections lists its parts in order: when each starts, its kind (intro, main, breakdown, outro), \
         what changes there (bass, mids, highs, new harmony) and how strong bass, mids and highs are, 0-10 compared to the \
-        rest of the track. vocals (0-10) appears if stems were prepared. Also drops, breakdowns and hot cues. Times are \
-        in seconds and fit leave_at and land_at of queue_track. All of it is estimated from the audio.
+        rest of the track. vocals (0-10) appears if stems were prepared. vocal_lines and drums too. \
+        Also drops, breakdowns, hot cues and bar_seconds. Times are in seconds and fit leave_at and land_at of queue_track. All of it is estimated from the audio.
         """,
         inputSchema: schema(["track_id": trackID], required: ["track_id"]), annotations: [.readOnly(true)]),
     Tool(
@@ -50,28 +83,48 @@ let tools = [
         description: """
         Adds a track to the end of the set with the transition into it. The app plays each track for about play_seconds, \
         leaves it on a phrase, skips the new track's intro and lands its drop on the handover, all on the beat. If nothing \
-        is playing, the first track starts right away. blend, bass_swap, filter and loop_roll need tempos within 12%, where \
-        half and double tempo count as equal; tempo_ride works within 25%; auto, echo and cut work with any tempo.
+        is playing, the first track starts right away. Tempos must be within 12%, where half and double tempo count as equal; \
+        tempo_ride, build_drop and custom with a tempo curve work within 25%; auto, echo and cut work with any tempo.
         """,
         inputSchema: schema([
             "track_id": trackID,
             "style": [
-                "type": "string", "enum": ["auto", "bass_swap", "filter", "loop_roll", "tempo_ride", "blend", "echo", "cut"],
+                "type": "string", "enum": styles,
                 "description": """
                 auto (default): keeps the beat going, by bass_swap, filter or tempo_ride. Prefer it. bass_swap: new track slips in without bass, then takes \
                 the bass. filter: they trade the bass, then the old track thins out. loop_roll: old track stutters in a shrinking \
                 loop, then the drop. tempo_ride: old track glides to the new tempo, then trades the bass. blend: slow fade. \
-                These break the flow, so only use them when asked or if tempos are over 25% apart: loop_roll, echo (old track \
-                echoes away under the drop), cut (instant).
+                eq_swap: highs, bass and mids change hands in quick steps; raises the energy. long_blend: trades highs, mids, then bass; \
+                for deep, matching tracks. double_drop: both drops at once; needs matching keys and leave_at on a drop. \
+                loop_out: loops the last 16 beats of the old track from start_at; for short outros. \
+                These need stems of both tracks: drum_swap (new music over the old drums, then its own), vocal_over (old vocals \
+                stay over the new track). \
+                These break the flow, so use them rarely, when asked, or if tempos are over 25% apart: build_drop (old track thins out \
+                in reverb, then the drop), chop (cuts between the tracks), loop_roll, echo (old track \
+                echoes away under the drop), cut (instant). \
+                custom: your own handover, moves and loops. Riskier: base it on get_transition_curves and run check_transition first.
                 """,
             ],
             "play_seconds": number("About how long THIS track plays before the next takes over. Defaults to the app setting, initially 90"),
-            "beats": integer("Transition length, 4 to 128. Default 32; 16 for loop_roll, 8 for echo"),
-            "leave_at": number("Seconds into the PREVIOUS track where this one takes over, such as the start of its breakdown or outro. Overrides its play_seconds"),
-            "land_at": number("Seconds into THIS track that fall on that moment, such as a section where the bass comes in. The app starts the track early enough"),
-            "start_at": number("Instead of leave_at: seconds into the PREVIOUS track where the transition starts. Overrides its play_seconds"),
-            "entry_at": number("Instead of land_at: seconds into THIS track where it comes in. Default: so that its drop lands on the handover"),
-        ], required: ["track_id"])),
+        ].merging(transition) { old, _ in old }, required: ["track_id"])),
+    Tool(
+        name: "check_transition",
+        description: """
+        Tries a transition on paper, without playing or queueing it. Returns a timeline of both tracks side by side, with \
+        section, bass, mids, highs, vocals and level (0-10), and warnings about clashing basslines, vocals or keys, missing \
+        stems and handovers off the phrase. Give a time for each track. Use it for custom transitions and important moments.
+        """,
+        inputSchema: schema([
+            "from_track_id": integer("The previous track"), "track_id": integer("The track that comes in"),
+            "style": ["type": "string", "enum": styles],
+        ].merging(transition) { old, _ in old }, required: ["from_track_id", "track_id"]), annotations: [.readOnly(true)]),
+    Tool(
+        name: "get_transition_curves",
+        description: "The curves of a built-in style in the format of custom, to learn from or change. Not for the oldest styles, such as bass_swap.",
+        inputSchema: schema([
+            "style": ["type": "string", "enum": ["eq_swap", "long_blend", "double_drop", "loop_out", "drum_swap", "vocal_over", "build_drop", "chop"]],
+            "beats": integer("Length to work them out for, 32 by default"),
+        ], required: ["style"]), annotations: [.readOnly(true)]),
     Tool(name: "mix_now", description: "Starts the next queued transition at the coming bar instead of waiting.", inputSchema: schema()),
     Tool(name: "clear_queue", description: "Forgets all queued tracks. The current one keeps playing.", inputSchema: schema()),
     Tool(

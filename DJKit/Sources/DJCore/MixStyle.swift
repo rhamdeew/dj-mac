@@ -1,3 +1,4 @@
+import DJAudio
 import Foundation
 
 /// How to get from one track to the next. Every style hands over on the new track's drop.
@@ -18,18 +19,37 @@ public enum MixStyle: String, Codable, Sendable, CaseIterable {
     case echo
     /// Instant switch on the drop. Needs no matching tempo.
     case cut
+    /// Highs, bass and mids change hands one after the other, each in one move.
+    case eqSwap = "eq_swap"
+    /// A long blend that trades highs, then mids, then bass.
+    case longBlend = "long_blend"
+    /// Both tracks drop at once and run together, with one bassline.
+    case doubleDrop = "double_drop"
+    /// Loops the end of the old track under the new one's intro. The loop shortens on the way out.
+    case loopOut = "loop_out"
+    /// The old track thins out in reverb while the new one's build-up rises, then the drop.
+    case buildDrop = "build_drop"
+    /// Cuts to single beats of the new track, more and more often.
+    case chop
+    /// The old vocals stay on over the new track. Needs stems.
+    case vocalOver = "vocal_over"
+    /// The new music plays over the old drums, then its own drums and bass take over. Needs stems.
+    case drumSwap = "drum_swap"
+    /// Curves written by the agent, in `MixStep.plan`.
+    case custom
 
     /// Whether both tracks run on the same beat during the transition.
-    public var matchesBeats: Bool { [.blend, .bassSwap, .filter, .loopRoll, .tempoRide].contains(self) }
+    public var matchesBeats: Bool { ![.auto, .echo, .cut].contains(self) }
 
     /// Largest speed change that still sounds right. A ride hides more, since the new track takes over at its own tempo.
-    var widestStretch: Double { self == .tempoRide ? 0.25 : 0.12 }
+    var widestStretch: Double { [.tempoRide, .buildDrop].contains(self) ? 0.25 : 0.12 }
 
     var usualBeats: Int {
         switch self {
         case .cut: 0
         case .echo: 8
-        case .loopRoll: 16
+        case .loopRoll, .buildDrop, .chop: 16
+        case .longBlend, .doubleDrop: 64
         default: 32
         }
     }
@@ -37,16 +57,21 @@ public enum MixStyle: String, Codable, Sendable, CaseIterable {
     /// When the new track takes over, as a share of the transition.
     var handover: Double {
         switch self {
-        case .auto, .blend, .bassSwap, .filter: 0.5
-        case .tempoRide: 0.75
-        case .loopRoll, .echo: 1
+        case .tempoRide, .longBlend, .loopOut: 0.75
+        case .loopRoll, .echo, .buildDrop, .chop: 1
         case .cut: 0
+        default: 0.5
         }
     }
 
     /// Positions of the mixer controls, -1...1. `fader` runs from 0 (old track) to 1 (new track).
     struct Moves: Equatable {
-        struct Channel: Equatable { var low = 0.0, mid = 0.0, high = 0.0, filter = 0.0 }
+        struct Channel: Equatable {
+            var low = 0.0, mid = 0.0, high = 0.0, filter = 0.0
+            /// Only the stems that move.
+            var stems: [Stem: Double] = [:]
+            var effect: Effect?, amount = 0.0
+        }
         var fader = 0.0
         var old = Channel(), new = Channel()
     }
@@ -57,6 +82,7 @@ public enum MixStyle: String, Codable, Sendable, CaseIterable {
     ///   - lead: beats until the next mixer tick, so the incoming kick opens on time.
     func moves(at beat: Double, of beats: Double, lead: Double = 0) -> Moves {
         guard beat < beats else { return Moves(fader: 1) }
+        if let plan = plan(beats: beats) { return plan.moves(at: beat, lead: lead) }
         /// 0 before `from`, 1 after `to`, both as shares of the transition.
         func ramp(_ from: Double, _ to: Double) -> Double { ((beat / beats - from) / (to - from)).clamped(to: 0...1) }
         // Trade bass over the last half beat before the handover. The EQ cuts 40 dB per knob unit,
@@ -68,7 +94,7 @@ public enum MixStyle: String, Codable, Sendable, CaseIterable {
         var moves = Moves()
         switch self {
         case .auto, .cut:
-            break
+            break // no curves
         case .blend:
             moves.fader = ramp(0, 1)
             let trade = ramp(0.35, 0.5)
@@ -92,6 +118,8 @@ public enum MixStyle: String, Codable, Sendable, CaseIterable {
             moves.old.filter = 0.65 * ramp(0, 1)
         case .echo:
             moves.old = .init(low: -0.7 * ramp(0, 1), filter: 0.4 * ramp(0.25, 1))
+        default:
+            break // made of a plan
         }
         return moves
     }
