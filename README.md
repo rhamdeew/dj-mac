@@ -116,9 +116,24 @@ The agent also sees up to three highlights per track: passages with full energy,
 
 The agent can also place effects in a track, such as a filter into a drop, or add one while it plays. Tracks without planned effects get a few from the app. **Settings** can turn all of them off.
 
-Normally the agent plans the set and the app plays it. Type `/dj-live` in Claude Code for **live DJ mode**: the agent stays, checks every transition, improves the next one and takes requests while the music plays. Add a wish if you like: `/dj-live one hour, start calm`. Say `stop live` to end it; the queued tracks play on. Live mode uses more of your Claude limits.
-
 The agent's tools are `get_state`, `search_library`, `get_track`, `check_transition`, `get_transition_curves`, `queue_track`, `change_queued`, `remove_queued`, `play_effect`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.
+
+### DJ Mix or DJ Live
+
+Both modes use the same tools, transitions and effects, and the app performs every transition on the beat. The difference is what the agent does after the music starts: **DJ Mix** plans ahead, **DJ Live** stays and adjusts the set as it plays.
+
+| | DJ Mix | DJ Live |
+|---|---|---|
+| Start it | Ask for a set: "play an hour of deep house" | Type `/dj-live`, with a wish if you like: `/dj-live one hour, start calm` |
+| Queue | A fixed set is queued all at once. For an open-ended one, the agent keeps at least two tracks queued | Two or three tracks at first, then the agent keeps two queued |
+| While it plays | A fixed set needs no agent | The agent checks each transition, improves the next one and chooses tracks by where the energy should go |
+| Requests | Ask at any time, and the agent changes the queue | The agent acts on them between its checks and tells you what comes next |
+| End | When the queue runs out | Say `stop live`, or agree on a length. Queued tracks play on |
+| Claude usage | Low for a fixed set | Higher, because the agent works for the whole set |
+
+Choose DJ Mix for background music or a set you want to start and leave alone. Choose DJ Live for a party, or when you want to steer the mood as you listen.
+
+DJ Live can also join a set that is already playing. It keeps the current track and the queue. In both modes, touching a deck or mixer control takes over the mix, and **Let Agent Mix** hands it back.
 
 ## Library and set planning
 
