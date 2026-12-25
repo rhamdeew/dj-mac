@@ -26,13 +26,7 @@ public struct SongSection: Sendable, Equatable {
         let sounds = try levels(starts, block)
         guard !sounds.isEmpty else { return [] }
 
-        let loudest = sounds.map { max($0.bass, $0.mids, $0.highs) }.max() ?? 0
-        func relative(_ values: [Double]) -> [Double] {
-            let loud = values.sorted()[Int(Double(values.count - 1) * 0.9)]
-            // Nobody hears changes in a range 40 dB below the rest.
-            return values.map { loud > loudest * 0.01 ? min($0 / loud, 1) : 0 }
-        }
-        let bass = relative(sounds.map(\.bass)), mids = relative(sounds.map(\.mids)), highs = relative(sounds.map(\.highs))
+        let (bass, mids, highs) = relative(sounds)
         let harmony = harmonyChanges(sounds.map(\.notes))
 
         var sections: [SongSection] = []
@@ -66,6 +60,18 @@ public struct SongSection: Sendable, Equatable {
             sections[i].kind = i < opening ? .intro : i > closing ? .outro : .breakdown
         }
         return sections
+    }
+
+    /// Levels compared to the loudest parts of the track, 0...1.
+    static func relative(_ sounds: [SoundLevels]) -> (bass: [Double], mids: [Double], highs: [Double]) {
+        let loudest = sounds.map { max($0.bass, $0.mids, $0.highs) }.max() ?? 0
+        func relative(_ values: [Double]) -> [Double] {
+            guard !values.isEmpty else { return [] }
+            let loud = values.sorted()[Int(Double(values.count - 1) * 0.9)]
+            // Nobody hears changes in a range 40 dB below the rest.
+            return values.map { loud > loudest * 0.01 ? min($0 / loud, 1) : 0 }
+        }
+        return (relative(sounds.map(\.bass)), relative(sounds.map(\.mids)), relative(sounds.map(\.highs)))
     }
 
     /// Blocks where the notes of the next eight bars differ most from the eight before.

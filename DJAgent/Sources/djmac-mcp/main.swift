@@ -84,7 +84,8 @@ let tools = [
     Tool(
         name: "get_track",
         description: """
-        Shape of a track. sections lists its parts in order: when each starts, its kind (intro, main, breakdown, outro), \
+        Shape of a track. highlights lists its most exciting passages of up to 16 bars, best first, and why: drop, full energy, vocals, \
+        hot cue. Land on one and play it. sections lists its parts in order: when each starts, its kind (intro, main, breakdown, outro), \
         what changes there (bass, mids, highs, new harmony) and how strong bass, mids and highs are, 0-10 compared to the \
         rest of the track. vocals (0-10) appears if stems were prepared. vocal_lines and drums too. \
         Also drops, breakdowns, hot cues and bar_seconds. Times are in seconds and fit leave_at and land_at of queue_track. All of it is estimated from the audio.

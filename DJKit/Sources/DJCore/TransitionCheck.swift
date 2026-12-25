@@ -9,16 +9,29 @@ public struct TrackAnalysis: Sendable {
     /// Nil unless stems were prepared for the track.
     public let vocals: VocalActivity?, drums: VocalActivity?
     let grid: BeatGrid
+    private let blocks: (starts: [Double], sounds: [SoundLevels])
 
     /// Call off the main thread.
     public init(url: URL, grid: BeatGrid, stems cache: StemCache) throws {
         let track = try LoadedTrack(url: url)
         self.grid = grid
         map = SongMap(waveform: track.detail, grid: grid)
-        sections = try track.sections(map, bpm: grid.bpm)
+        var blocks: (starts: [Double], sounds: [SoundLevels]) = ([], [])
+        sections = try SongSection.find(in: map, bar: 240 / grid.bpm) { starts, span in
+            blocks = (starts, try track.soundLevels(at: starts, span: span))
+            return blocks.sounds
+        }
+        self.blocks = blocks
         let stems = try? track.cachedStems(in: cache)
         vocals = try stems.map { try VocalActivity(track: $0) }
         drums = try stems.map { try VocalActivity(track: $0, stem: .drums) }
+    }
+
+    /// The most exciting passages, best first.
+    public func highlights(hotCues: [Double] = []) -> [Highlight] {
+        Highlight.find(
+            starts: blocks.starts, sounds: blocks.sounds, bar: 240 / grid.bpm, end: map.end, phraseStart: map.phraseStart, hotCues: hotCues,
+            vocals: vocals.map { activity in { activity.share(from: $0, to: $1) } })
     }
 
     /// Bars since the last block of four, which is where dance music changes.

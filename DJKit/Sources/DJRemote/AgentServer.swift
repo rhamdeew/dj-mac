@@ -213,7 +213,11 @@ public final class AgentServer {
             /// Share of the section with vocals and with drums, 0...10. Missing unless stems were prepared for the track.
             let vocals: Int?, drums: Int?
         }
+        /// Score is 0...10, to compare passages of this track.
+        struct Highlight: Encodable { let at: Double, until: Double, score: Int, why: [String] }
         let track: TrackInfo
+        /// The most exciting passages, best first. Missing if the BPM is unknown.
+        let highlights: [Highlight]?
         let first_beat: Double?
         let phrase_start: Double?
         /// Length of a bar, to work out times.
@@ -248,7 +252,11 @@ public final class AgentServer {
     private func describe(_ track: Track) async throws -> Details {
         let known = try await analysis(track), map = known?.map
         return Details(
-            track: TrackInfo(track), first_beat: track.firstBeat.map(rounded), phrase_start: map.map { rounded($0.phraseStart) },
+            track: TrackInfo(track),
+            highlights: known?.highlights(hotCues: Array(track.hotCues.values)).map {
+                Details.Highlight(at: rounded($0.start), until: rounded($0.end), score: level($0.score), why: $0.reasons.map(\.rawValue))
+            },
+            first_beat: track.firstBeat.map(rounded), phrase_start: map.map { rounded($0.phraseStart) },
             bar_seconds: track.beatGrid.map { (240 / $0.bpm * 1000).rounded() / 1000 }, sound_ends: map.map { rounded($0.end) },
             hot_cues: track.hotCues.values.sorted().map(rounded),
             drops: map?.drops.map(rounded) ?? [], breakdowns: map?.breakdowns.map(rounded) ?? [],

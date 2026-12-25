@@ -192,6 +192,30 @@ struct AutoMixTests {
         #expect(map([0.1, 0.5, 0.1, 0.5, 0.1, 0.5, 0.1]).phraseStart == 0)
     }
 
+    @Test func highlightsPreferDropsVocalsAndHotCues() {
+        // Blocks of four bars at 120 BPM: quiet intro, groove, breakdown, full groove, outro.
+        let bass = [0.1, 0.1, 0.7, 0.7, 0.7, 0.7, 0.1, 0.1, 1, 1, 1, 1, 0.7, 0.7, 0.7, 0.7, 0.1, 0.1]
+        let sounds = bass.map { level in
+            var sound = SoundLevels()
+            (sound.bass, sound.mids, sound.highs) = (level, level, level)
+            return sound
+        }
+        let starts = bass.indices.map { Double($0) * 8 }
+        func find(cues: [Double] = [], vocals: ((Double, Double) -> Double)? = nil) -> [Highlight] {
+            Highlight.find(starts: starts, sounds: sounds, bar: 2, end: 144, phraseStart: 0, hotCues: cues, vocals: vocals)
+        }
+        let plain = find()
+        #expect(plain.map(\.start) == [64, 16] && plain[0].end == 96)
+        #expect(plain[0].reasons == [.drop, .fullEnergy] && plain[0].score > 0.99)
+        #expect(find(cues: [16.5])[1].reasons == [.drop, .hotCue])
+        let sung = find { from, _ in from == 96 ? 1 : 0 }
+        #expect(sung.first { $0.start == 96 }?.reasons == [.vocals])
+        // A drop counts even where the phrases seem to start elsewhere.
+        let shifted = Highlight.find(starts: starts, sounds: sounds, bar: 2, end: 144, phraseStart: 8, hotCues: [], vocals: nil)
+        #expect(shifted.first?.start == 64)
+        #expect(Highlight.find(starts: [], sounds: [], bar: 2, end: 0, phraseStart: 0, hotCues: [], vocals: nil).isEmpty)
+    }
+
     @Test func sectionsShowWhatChangesAndWhen() throws {
         // At 120 BPM four bars last 8 s: melody, both, both, melody, other melody, both, silence.
         let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
@@ -759,7 +783,7 @@ struct AutoMixTests {
         let invalid = try await ask("search_library") { $0.min_energy = 11 }
         #expect(invalid.isError)
         let details = try await ask("get_track") { $0.track_id = id }
-        #expect(details.text.contains(#""sections":[{"#) && details.text.contains(#""kind":"main""#))
+        #expect(details.text.contains(#""sections":[{"#) && details.text.contains(#""kind":"main""#) && details.text.contains(#""highlights":[{"#))
         #expect(details.text.contains("phrase_start"))
         #expect(try await ask("queue_track") { $0.track_id = 12_345 }.isError)
         #expect(try await ask("queue_track") { $0.track_id = id }.text.contains(#""control":"agent""#))

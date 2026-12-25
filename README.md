@@ -112,6 +112,8 @@ The app checks that a custom transition can be performed and warns the agent abo
 
 For each track, the agent can see its sections: where the intro, breakdowns and outro are, and where bass, mids, highs or harmony change. It can choose the exact moments to leave one track and land in the next. If you prepared stems, it also sees where the vocals and drums are. `check_transition` shows both tracks side by side before anything is queued.
 
+The agent also sees up to three highlights per track: passages with full energy, a drop, vocals (with prepared stems) or one of your hot cues. It uses them to play the best parts. They are estimates from the sound, so set a hot cue on a part you want it to prefer.
+
 The agent can also place effects in a track, such as a filter into a drop, or add one while it plays. Tracks without planned effects get a few from the app. **Settings** can turn all of them off.
 
 The agent's tools are `get_state`, `search_library`, `get_track`, `check_transition`, `get_transition_curves`, `queue_track`, `play_effect`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.

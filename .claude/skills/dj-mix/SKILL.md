@@ -72,6 +72,18 @@ default. Choose a style yourself when the moment calls for it:
 
 - For tracks played 45 seconds or less, use 16 beats.
 
+## Playing the best parts
+
+`highlights` in `get_track` lists up to three passages that are likely to excite people, best first. They are estimated from
+energy, lift after a quiet part, vocals (with stems) and the user's hot cues, not from how listeners react.
+
+- Pick the first, unless scores are close. Then prefer `hot cue` in `why`, as the user marked it, or `drop`.
+- Set `land_at` to its `at`, and leave no earlier than its `until`.
+- If two highlights are close together, play through both and leave after the second.
+- For short sets, play only the best one, 30-60 seconds. For long or calm sets, start earlier in the track and let it build.
+- Do not land every track on its peak. After two or three strong ones, let one track breathe.
+- If your own knowledge of a song says its famous part is elsewhere, look for a section there and use that.
+
 ## Choosing the moment
 
 By default the app leaves a track on a phrase near its play time and lands the new track's first drop on the handover.
