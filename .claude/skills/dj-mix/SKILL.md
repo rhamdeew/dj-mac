@@ -15,7 +15,8 @@ You choose the tracks and plan the transitions. The app performs them on the bea
 4. `queue_track` for each one, in order. The first starts immediately if nothing is playing.
 5. Tell the user the plan in a few lines: track, BPM, transition.
 6. For a fixed set, queue everything at once and stop there: the app plays it unattended. For an open-ended one, call
-   `wait` in a loop and keep at least two tracks queued.
+   `wait` in a loop and keep at least two tracks queued. If the user wants you to work on the set while it plays, use the
+   `dj-live` skill.
 
 ## Choosing the order
 
@@ -101,7 +102,7 @@ That is fine for most sets. To do better, use the `sections` from `get_track`:
 - The estimates can be wrong. If a track has one long section, leave the times out and let the app choose.
 
 After queueing, check `next_transition` in `get_state`: the real style, the tempo change and whether the keys match.
-If it has a `note` or shows a problem, `clear_queue` and queue again. Say what `latest_transition` reports, not what you asked for.
+If it has a `note` or shows a problem, use `change_queued`. Say what `latest_transition` reports, not what you asked for.
 
 ## Effects
 

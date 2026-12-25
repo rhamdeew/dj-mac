@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds DJ Mac with the agent helper and the dj-mix skill inside, and packs it into dist/DJMac-<version>.dmg.
+# Builds DJ Mac with the agent helper and the agent skills inside, and packs it into dist/DJMac-<version>.dmg.
 # Usage: scripts/make-dmg.sh [version] [build number]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,9 +17,12 @@ helper="$(swift build -c release --arch arm64 --package-path DJAgent --show-bin-
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/DJMac.app"
-mkdir -p "$stage/DJMac.app/Contents/Helpers" "$stage/DJMac.app/Contents/Resources/dj-mix"
+mkdir -p "$stage/DJMac.app/Contents/Helpers"
 cp "$helper" "$stage/DJMac.app/Contents/Helpers/djmac-mcp"
-cp .claude/skills/dj-mix/*.md "$stage/DJMac.app/Contents/Resources/dj-mix/"
+for skill in dj-mix dj-live; do
+    mkdir -p "$stage/DJMac.app/Contents/Resources/$skill"
+    cp .claude/skills/$skill/*.md "$stage/DJMac.app/Contents/Resources/$skill/"
+done
 
 # Signed for this Mac only ("ad hoc"): there is no Apple Developer ID, so macOS asks before the first launch.
 codesign --force --sign - "$stage/DJMac.app/Contents/Helpers/djmac-mcp"

@@ -44,12 +44,16 @@ public final class AgentServer {
         case "search_library": return try search(arguments)
         case "get_track": return try await describe(try track(arguments))
         case "queue_track":
-            let step = try step(arguments)
-            if let plan = step.plan ?? step.style.plan(beats: 32), plan.usesStems, !dj.stemsEnabled {
-                throw Failure(errorDescription: "This transition needs Stems. Ask the user to turn it on beside REC, or use another style.")
-            }
+            let step = try playableStep(arguments)
             try mixer.add(step)
             return state(warnings: step.plan?.warnings)
+        case "change_queued":
+            let step = try playableStep(arguments)
+            try mixer.change(try queueID(arguments), to: step)
+            return state(warnings: step.plan?.warnings)
+        case "remove_queued":
+            try mixer.change(try queueID(arguments), to: nil)
+            return state()
         case "get_transition_curves": return try curves(arguments)
         case "check_transition": return try await check(arguments)
         case "mix_now":
@@ -73,6 +77,19 @@ public final class AgentServer {
         default:
             throw Failure(errorDescription: "Unknown tool \(request.tool).")
         }
+    }
+
+    private func queueID(_ arguments: AgentRequest.Arguments) throws -> Int {
+        guard let id = arguments.queue_id else { throw Failure(errorDescription: "Give the queue_id from queue in get_state.") }
+        return id
+    }
+
+    private func playableStep(_ arguments: AgentRequest.Arguments) throws -> MixStep {
+        let step = try step(arguments)
+        if let plan = step.plan ?? step.style.plan(beats: 32), plan.usesStems, !dj.stemsEnabled {
+            throw Failure(errorDescription: "This transition needs Stems. Ask the user to turn it on beside REC, or use another style.")
+        }
+        return step
     }
 
     private func track(_ arguments: AgentRequest.Arguments) throws -> Track {
@@ -102,7 +119,7 @@ public final class AgentServer {
 
     private struct State: Encodable {
         struct Deck: Encodable { let deck: String, track: TrackInfo?, is_playing: Bool, bpm_now: Double?, position: Double }
-        struct Step: Encodable { let track: TrackInfo?, style: String, beats: Int?, play_seconds: Double, effects: [Effect]? }
+        struct Step: Encodable { let queue_id: Int, track: TrackInfo?, style: String, beats: Int?, play_seconds: Double, effects: [Effect]? }
         /// Status is planned, playing, done or skipped. Missing in the queue.
         struct Effect: Encodable {
             let effect: String, into: Double, beats: Double, status: String?
@@ -161,7 +178,7 @@ public final class AgentServer {
                     bpm_now: dj.currentBPM($0).map(rounded), position: rounded(dj.position($0)))
             },
             queue: mixer.queue.map {
-                State.Step(track: dj.library.track($0.trackID).map(TrackInfo.init), style: $0.style.rawValue, beats: $0.beats,
+                State.Step(queue_id: $0.id, track: dj.library.track($0.trackID).map(TrackInfo.init), style: $0.style.rawValue, beats: $0.beats,
                     play_seconds: $0.playSeconds ?? dj.defaultPlaySeconds, effects: $0.effects?.map { State.Effect($0) })
             },
             in_transition: mixer.isInTransition,

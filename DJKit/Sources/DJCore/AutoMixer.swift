@@ -238,6 +238,16 @@ public final class AutoMixer {
     @discardableResult
     public func add(_ step: MixStep) throws -> MixStep {
         try requireControl()
+        try validate(step, after: queue.last?.trackID ?? audibleTrack)
+        var step = step
+        step.id = nextID
+        nextID += 1
+        queue.append(step)
+        control = .mixing
+        return step
+    }
+
+    private func validate(_ step: MixStep, after previous: Track.ID?) throws {
         guard let track = dj.library.track(step.trackID) else { throw Problem("No track with id \(step.trackID).") }
         guard (step.style == .custom) == (step.plan != nil) else { throw Problem("Give moves together with style custom.") }
         try step.plan?.validate()
@@ -255,15 +265,46 @@ public final class AutoMixer {
             try PlannedAccent.validate(effects, in: (track.duration, 60 / (track.bpm ?? 120)))
             if !effects.isEmpty { try requireEffects(track.beatGrid) }
         }
-        let before = queue.last.flatMap { dj.library.track($0.trackID) } ?? audibleDeck.flatMap(dj.track(on:))
-        if step.style.matchesBeats, let before { try requireMatch(before, track, for: step.style, rides: step.plan?.ridesTempo ?? false) }
-        var step = step
-        step.id = nextID
-        nextID += 1
-        queue.append(step)
-        control = .mixing
-        return step
+        try requireMatch(step, after: previous)
     }
+
+    private func requireMatch(_ step: MixStep, after previous: Track.ID?) throws {
+        guard step.style.matchesBeats, let before = previous.flatMap(dj.library.track), let track = dj.library.track(step.trackID) else { return }
+        try requireMatch(before, track, for: step.style, rides: step.plan?.ridesTempo ?? false)
+    }
+
+    /// Puts another plan in the place of a queued one. Nil removes it.
+    public func change(_ id: Int, to step: MixStep?) throws {
+        try requireControl()
+        guard let index = queue.firstIndex(where: { $0.id == id }) else {
+            throw Problem("Nothing is queued with queue_id \(id). It may have started. See queue in get_state.")
+        }
+        let sameTrack = step?.trackID == queue[index].trackID
+        if index == 0, transition == nil, let start = plan?.start, let deck = audibleDeck {
+            // Another track has to load first, or the music would stop.
+            let left = (start - dj.position(deck)) / (1 + dj.deck(deck).tempo)
+            guard left > (sameTrack ? 3 : 15) else { throw Problem("Too late: this transition starts in \(max(Int(left), 0)) seconds.") }
+        }
+        let previous = index > 0 ? queue[index - 1].trackID : audibleTrack
+        if let step { try validate(step, after: previous) }
+        if index + 1 < queue.count {
+            do { try requireMatch(queue[index + 1], after: step?.trackID ?? previous) } catch {
+                throw Problem("The track after it would no longer fit, so change that one first. \(error.localizedDescription)")
+            }
+        }
+        if var step {
+            step.id = id
+            queue[index] = step
+        } else {
+            queue.remove(at: index)
+        }
+        guard index == 0 else { return }
+        plan = nil
+        if !sameTrack { prepared = nil }
+    }
+
+    /// The track that the next one follows.
+    private var audibleTrack: Track.ID? { (transition?.to ?? audibleDeck).flatMap(dj.track(on:))?.id }
 
     /// Starts the next transition at the coming bar.
     public func mixNow() throws {

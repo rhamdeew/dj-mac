@@ -636,6 +636,42 @@ struct AutoMixTests {
         #expect(dj.deck(.a).effects.isEmpty && dj.position(.a) > 18)
     }
 
+    @Test func agentsChangeTheQueueWhileItPlays() async throws {
+        let a = try await track(bpm: 120, seconds: 60), b = try await track(bpm: 120), c = try await track(bpm: 122)
+        let d = try await track(bpm: 90), server = AgentServer(dj: dj)
+        func ask(_ tool: String, _ id: Int?, _ track: Track.ID? = nil, _ change: (inout AgentRequest.Arguments) -> Void = { _ in }) async -> AgentReply {
+            var args = AgentRequest.Arguments()
+            (args.queue_id, args.track_id) = (id, track)
+            change(&args)
+            return await server.handle(AgentRequest(tool: tool, arguments: args))
+        }
+        try mixer.add(MixStep(trackID: a, entryAt: 0))
+        let next = try mixer.add(MixStep(trackID: b, startAt: 40)).id
+        let last = try mixer.add(MixStep(trackID: c, style: .bassSwap)).id
+        try await run(upTo: 3) { mixer.nextStart != nil }
+        #expect(await ask("get_state", nil).text.contains(#""queue_id":\#(next)"#))
+
+        // Same track, new plan.
+        #expect(await !ask("change_queued", next, b) { ($0.style, $0.start_at) = ("cut", 30) }.isError)
+        try await run(upTo: 1) { mixer.nextStart != nil }
+        #expect(mixer.nextStyle == .cut && mixer.nextStart == 30 && mixer.queue.map(\.id) == [next, last])
+        // The one after it could not follow 90 BPM with a bass swap.
+        #expect(await ask("change_queued", next, d).text.contains("no longer fit"))
+        #expect(await ask("change_queued", 999, c).isError)
+        #expect(await ask("remove_queued", nil).isError)
+        #expect(mixer.queue.map(\.trackID) == [b, c])
+        // Another track, loaded in time.
+        #expect(await !ask("remove_queued", last).isError)
+        #expect(await !ask("change_queued", next, d) { ($0.style, $0.start_at) = ("cut", 20) }.isError)
+        try await run(upTo: 2) { mixer.nextStart != nil }
+        #expect(mixer.nextStart.map { abs($0 - 20) < 0.01 } == true)
+        dj.perform(.seek(.a, 12))
+        #expect(await ask("change_queued", next, c).text.contains("Too late"))
+        #expect(await !ask("change_queued", next, d) { ($0.style, $0.start_at) = ("cut", 18) }.isError)
+        try await run(upTo: 8) { mixer.played.count == 2 }
+        #expect(mixer.played == [a, d] && mixer.lastProblem == nil)
+    }
+
     @Test func marksTracksTheAudienceHeard() async throws {
         let first = try await track(bpm: 120, seconds: 40), second = try await track(bpm: 120, seconds: 40)
         for (deck, id) in [(DeckID.a, first), (.b, second)] {

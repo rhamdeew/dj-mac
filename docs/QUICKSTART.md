@@ -62,10 +62,10 @@ The agent picks the tracks and the order. DJ Mac plays them and mixes on the bea
 
    ```sh
    mkdir -p ~/.claude/skills
-   cp -R /Applications/DJMac.app/Contents/Resources/dj-mix ~/.claude/skills/
+   cp -R /Applications/DJMac.app/Contents/Resources/{dj-mix,dj-live} ~/.claude/skills/
    ```
 
-Working in a clone of this repository instead? Run `swift build -c release --package-path DJAgent` and start `claude` there. It finds the helper and the skill by itself.
+Working in a clone of this repository instead? Run `swift build -c release --package-path DJAgent` and start `claude` there. It finds the helper and the skills by itself.
 
 ### Play a set
 
@@ -75,6 +75,7 @@ Working in a clone of this repository instead? Run `swift build -c release --pac
    - "Play an hour of calm music, then build up the energy"
    - "Play something faster next"
 3. The banner in DJ Mac shows the next track and the time until the transition.
+4. Want the agent to keep working on the set while it plays? Type `/dj-live`, with a wish if you like: `/dj-live start calm`. Say `stop live` to end it. It uses more of your Claude limits.
 
 **To take over,** move any deck or mixer control, or click **Take Over**. The music goes on and the agent stops mixing. Click **Let Agent Mix** to hand it back.
 

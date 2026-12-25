@@ -116,7 +116,9 @@ The agent also sees up to three highlights per track: passages with full energy,
 
 The agent can also place effects in a track, such as a filter into a drop, or add one while it plays. Tracks without planned effects get a few from the app. **Settings** can turn all of them off.
 
-The agent's tools are `get_state`, `search_library`, `get_track`, `check_transition`, `get_transition_curves`, `queue_track`, `play_effect`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.
+Normally the agent plans the set and the app plays it. Type `/dj-live` in Claude Code for **live DJ mode**: the agent stays, checks every transition, improves the next one and takes requests while the music plays. Add a wish if you like: `/dj-live one hour, start calm`. Say `stop live` to end it; the queued tracks play on. Live mode uses more of your Claude limits.
+
+The agent's tools are `get_state`, `search_library`, `get_track`, `check_transition`, `get_transition_curves`, `queue_track`, `change_queued`, `remove_queued`, `play_effect`, `mix_now`, `clear_queue`, `stop_music` and `wait`. They reach the running app through a local socket, `~/Library/Application Support/DJMac/agent.sock`.
 
 ## Library and set planning
 

@@ -146,6 +146,7 @@ public struct AgentRequest: Codable, Sendable {
         public var moves: [Move]?
         public var loops: [[Double]]?
         public var effects: [Effect]?
+        public var queue_id: Int?
         public var effect: String?
         public var into: Double?
         public var amount: Double?

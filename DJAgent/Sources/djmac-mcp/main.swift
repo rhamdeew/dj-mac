@@ -58,6 +58,45 @@ let transition: [String: Value] = [
     "loops": pairs("custom only: loops of the previous track as [beat, length in beats]: 16, 8, 4, 2, 1, 0.5, 0.25, or 0 to stop looping"),
 ]
 
+let queueID = integer("queue_id from queue in get_state")
+
+/// A track with everything about it. Shared by queue_track and change_queued.
+let step: [String: Value] = [
+    "track_id": trackID,
+    "style": [
+        "type": "string", "enum": styles,
+        "description": """
+        auto (default): keeps the beat going, by bass_swap, filter or tempo_ride. Prefer it. bass_swap: new track slips in without bass, then takes \
+        the bass. filter: they trade the bass, then the old track thins out. loop_roll: old track stutters in a shrinking \
+        loop, then the drop. tempo_ride: old track glides to the new tempo, then trades the bass. blend: slow fade. \
+        eq_swap: highs, bass and mids change hands in quick steps; raises the energy. long_blend: trades highs, mids, then bass; \
+        for deep, matching tracks. double_drop: both drops at once; needs matching keys and leave_at on a drop. \
+        loop_out: loops the last 16 beats of the old track from start_at; for short outros. \
+        These need stems of both tracks: drum_swap (new music over the old drums, then its own), vocal_over (old vocals \
+        stay over the new track). \
+        These break the flow, so use them rarely, when asked, or if tempos are over 25% apart: build_drop (old track thins out \
+        in reverb, then the drop), chop (cuts between the tracks), loop_roll, echo (old track \
+        echoes away under the drop), cut (instant). \
+        custom: your own handover, moves and loops. Riskier: base it on get_transition_curves and run check_transition first.
+        """,
+    ],
+    "play_seconds": number("About how long THIS track plays before the next takes over. Defaults to the app setting, initially 90"),
+    "effects": [
+        "type": "array",
+        "description": """
+        Effects while THIS track plays alone, not during transitions. Omit to let the app add a few by itself; an empty list means none. \
+        Each leads into a moment and ends there. One every 16 bars or so is enough, and they must not overlap.
+        """,
+        "items": [
+            "type": "object", "required": ["effect", "into"], "additionalProperties": false,
+            "properties": [
+                "effect": effect, "beats": number(effectBeats), "amount": effectAmount,
+                "into": number("Seconds into THIS track where the effect ends, such as a drop or the start of a section. Moves to the nearest bar"),
+            ],
+        ],
+    ],
+].merging(transition) { old, _ in old }
+
 let tools = [
     Tool(
         name: "get_state",
@@ -99,41 +138,17 @@ let tools = [
         is playing, the first track starts right away. Tempos must be within 12%, where half and double tempo count as equal; \
         tempo_ride, build_drop and custom with a tempo curve work within 25%; auto, echo and cut work with any tempo.
         """,
-        inputSchema: schema([
-            "track_id": trackID,
-            "style": [
-                "type": "string", "enum": styles,
-                "description": """
-                auto (default): keeps the beat going, by bass_swap, filter or tempo_ride. Prefer it. bass_swap: new track slips in without bass, then takes \
-                the bass. filter: they trade the bass, then the old track thins out. loop_roll: old track stutters in a shrinking \
-                loop, then the drop. tempo_ride: old track glides to the new tempo, then trades the bass. blend: slow fade. \
-                eq_swap: highs, bass and mids change hands in quick steps; raises the energy. long_blend: trades highs, mids, then bass; \
-                for deep, matching tracks. double_drop: both drops at once; needs matching keys and leave_at on a drop. \
-                loop_out: loops the last 16 beats of the old track from start_at; for short outros. \
-                These need stems of both tracks: drum_swap (new music over the old drums, then its own), vocal_over (old vocals \
-                stay over the new track). \
-                These break the flow, so use them rarely, when asked, or if tempos are over 25% apart: build_drop (old track thins out \
-                in reverb, then the drop), chop (cuts between the tracks), loop_roll, echo (old track \
-                echoes away under the drop), cut (instant). \
-                custom: your own handover, moves and loops. Riskier: base it on get_transition_curves and run check_transition first.
-                """,
-            ],
-            "play_seconds": number("About how long THIS track plays before the next takes over. Defaults to the app setting, initially 90"),
-            "effects": [
-                "type": "array",
-                "description": """
-                Effects while THIS track plays alone, not during transitions. Omit to let the app add a few by itself; an empty list means none. \
-                Each leads into a moment and ends there. One every 16 bars or so is enough, and they must not overlap.
-                """,
-                "items": [
-                    "type": "object", "required": ["effect", "into"], "additionalProperties": false,
-                    "properties": [
-                        "effect": effect, "beats": number(effectBeats), "amount": effectAmount,
-                        "into": number("Seconds into THIS track where the effect ends, such as a drop or the start of a section. Moves to the nearest bar"),
-                    ],
-                ],
-            ],
-        ].merging(transition) { old, _ in old }, required: ["track_id"])),
+        inputSchema: schema(step, required: ["track_id"])),
+    Tool(
+        name: "change_queued",
+        description: """
+        Replaces a queued track or its plan, and keeps its place. Takes the same arguments as queue_track and forgets the old ones, \
+        so repeat what should stay. Refused shortly before that transition starts.
+        """,
+        inputSchema: schema(["queue_id": queueID].merging(step) { old, _ in old }, required: ["queue_id", "track_id"])),
+    Tool(
+        name: "remove_queued", description: "Takes one track out of the queue.",
+        inputSchema: schema(["queue_id": queueID], required: ["queue_id"])),
     Tool(
         name: "play_effect",
         description: """
