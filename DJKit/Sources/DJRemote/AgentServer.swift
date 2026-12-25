@@ -55,6 +55,10 @@ public final class AgentServer {
         case "mix_now":
             try mixer.mixNow()
             return state()
+        case "play_effect":
+            try mixer.playEffect(
+                try accent(arguments.effect), into: arguments.into, beats: arguments.beats.map(Double.init), amount: arguments.amount)
+            return state()
         case "clear_queue":
             try mixer.clearQueue()
             return state()
@@ -98,7 +102,15 @@ public final class AgentServer {
 
     private struct State: Encodable {
         struct Deck: Encodable { let deck: String, track: TrackInfo?, is_playing: Bool, bpm_now: Double?, position: Double }
-        struct Step: Encodable { let track: TrackInfo?, style: String, beats: Int?, play_seconds: Double }
+        struct Step: Encodable { let track: TrackInfo?, style: String, beats: Int?, play_seconds: Double, effects: [Effect]? }
+        /// Status is planned, playing, done or skipped. Missing in the queue.
+        struct Effect: Encodable {
+            let effect: String, into: Double, beats: Double, status: String?
+
+            init(_ accent: PlannedAccent, status: String? = nil) {
+                (effect, into, beats, self.status) = (accent.effect.rawValue, rounded(accent.into), accent.beats, status)
+            }
+        }
         /// "agent" while the queue runs, "user" after a takeover, "idle" when nothing is planned.
         let control: String
         let decks: [Deck]
@@ -111,6 +123,12 @@ public final class AgentServer {
         let last_problem: String?
         /// Whether the user turned Stems on. Styles that move stems need it.
         let stems_enabled: Bool
+        /// False if the user turned effects between transitions off.
+        let effects_enabled: Bool
+        /// Planned by the agent for the playing track.
+        let effects: [Effect]
+        /// Whether the app adds effects of its own to the playing track.
+        let app_chooses_effects: Bool
         /// About the custom transition just queued.
         let warnings: [String]?
     }
@@ -143,7 +161,7 @@ public final class AgentServer {
             },
             queue: mixer.queue.map {
                 State.Step(track: dj.library.track($0.trackID).map(TrackInfo.init), style: $0.style.rawValue, beats: $0.beats,
-                    play_seconds: $0.playSeconds ?? dj.defaultPlaySeconds)
+                    play_seconds: $0.playSeconds ?? dj.defaultPlaySeconds, effects: $0.effects?.map { State.Effect($0) })
             },
             in_transition: mixer.isInTransition,
             next_transition_in_seconds: mixer.nextStart.flatMap { start in
@@ -151,7 +169,9 @@ public final class AgentServer {
             },
             next_transition: mixer.next.map(Transition.init), latest_transition: mixer.latest.map(Transition.init),
             played_track_ids: mixer.played,
-            last_problem: mixer.lastProblem, stems_enabled: dj.stemsEnabled, warnings: warnings)
+            last_problem: mixer.lastProblem, stems_enabled: dj.stemsEnabled,
+            effects_enabled: dj.autoEffects, effects: mixer.effects.map { State.Effect($0.accent, status: $0.status.rawValue) },
+            app_chooses_effects: dj.autoEffects && mixer.choosesEffects, warnings: warnings)
     }
 
     private struct Results: Encodable { let total: Int, tracks: [TrackInfo] }
@@ -289,7 +309,17 @@ public final class AgentServer {
         return MixStep(
             trackID: try track(arguments).id, style: style, beats: plan == nil ? arguments.beats : nil,
             startAt: arguments.start_at, entryAt: arguments.entry_at,
-            leaveAt: arguments.leave_at, landAt: arguments.land_at, playSeconds: arguments.play_seconds, plan: plan)
+            leaveAt: arguments.leave_at, landAt: arguments.land_at, playSeconds: arguments.play_seconds, plan: plan,
+            effects: try arguments.effects?.map {
+                PlannedAccent(effect: try accent($0.effect), into: $0.into, beats: $0.beats, amount: $0.amount)
+            })
+    }
+
+    private func accent(_ name: String?) throws -> Accent {
+        guard let accent = name.flatMap(Accent.init(rawValue:)) else {
+            throw Failure(errorDescription: "effect must be one of: \(Accent.allCases.map(\.rawValue).joined(separator: ", ")).")
+        }
+        return accent
     }
 
     private func curves(_ arguments: AgentRequest.Arguments) throws -> Curves {

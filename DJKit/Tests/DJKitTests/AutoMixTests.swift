@@ -571,6 +571,47 @@ struct AutoMixTests {
         #expect(dj.deck(.a).slipPad == nil && dj.position(.a) <= 80.31) // off before the kick
     }
 
+    @Test func agentsPlanEffectsAndSeeWhatBecameOfThem() async throws {
+        let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 60), server = AgentServer(dj: dj)
+        var args = AgentRequest.Arguments()
+        (args.track_id, args.entry_at) = (id, 2.3)
+        func refused(_ effects: [AgentRequest.Effect]) async -> Bool {
+            args.effects = effects
+            return await server.handle(AgentRequest(tool: "queue_track", arguments: args)).isError
+        }
+        #expect(await refused([.init(effect: "wobble", into: 10)]))
+        #expect(await refused([.init(effect: "stutter", into: 10, amount: 0.5)]))
+        #expect(await refused([.init(effect: "brake", into: 10, beats: 4)]))
+        #expect(await refused([.init(effect: "echo", into: 10), .init(effect: "phaser", into: 11)]))
+        #expect(await refused([.init(effect: "echo", into: 70)]))
+        dj.setAutoEffects(false)
+        #expect(await refused([.init(effect: "echo", into: 10)]))
+        dj.setAutoEffects(true)
+        #expect(await refused([.init(effect: "reverb", into: 2.3, beats: 8)])) // starts before the track
+        // The reverb would start at 0.3 s, before the track comes in. 8.2 s moves to the bar line at 8.3 s.
+        #expect(await !refused([.init(effect: "reverb", into: 4.3, beats: 8), .init(effect: "flanger", into: 8.2, beats: 4, amount: 0.8)]))
+        try await run(upTo: 1) { mixer.queue.isEmpty }
+        try await run(upTo: 20) { dj.position(.a) >= 7.3 }
+        #expect(dj.deck(.a).effects == [.flanger] && abs(dj.deck(.a).effectAmount - 0.8) < 0.1)
+        #expect(mixer.effects.map(\.status) == [.skipped, .playing] && !mixer.choosesEffects)
+        try await run(upTo: 2) { dj.position(.a) >= 8.4 }
+        #expect(dj.deck(.a).effects.isEmpty && mixer.effects[1].status == .done)
+
+        // Now at 8.4 s: two beats of echo reach the bar line at 10.3 s.
+        var now = AgentRequest.Arguments()
+        now.effect = "echo"
+        let reply = await server.handle(AgentRequest(tool: "play_effect", arguments: now))
+        #expect(reply.text.contains(#""beats":2,"effect":"echo","into":10.3,"status":"planned""#), "\(reply.text)")
+        #expect(await server.handle(AgentRequest(tool: "play_effect", arguments: now)).isError) // the same moment
+        now.into = 9
+        #expect(await server.handle(AgentRequest(tool: "play_effect", arguments: now)).isError) // too close
+        try await run(upTo: 3) { dj.position(.a) >= 10 }
+        #expect(dj.deck(.a).effects == [.echo])
+        // The app adds nothing of its own at 16.3 s.
+        try await run(upTo: 9) { dj.position(.a) >= 10.4 && !dj.deck(.a).effects.isEmpty }
+        #expect(dj.deck(.a).effects.isEmpty && dj.position(.a) > 18)
+    }
+
     @Test func takeoverLetsGoOfTheStutter() async throws {
         mixer.accents = [.stutter]
         try mixer.add(MixStep(trackID: try await track(bpm: 120)))
@@ -583,10 +624,10 @@ struct AutoMixTests {
     }
 
     @Test func accentRoundsUseEverythingOnceInVaryingOrder() {
-        var last: AutoMixer.Accent?, openers: Set<AutoMixer.Accent> = []
+        var last: Accent?, openers: Set<Accent> = []
         for _ in 0..<200 {
-            let round = AutoMixer.Accent.round(after: last)
-            #expect(round.count == 9 && Set(round) == Set(AutoMixer.Accent.allCases))
+            let round = Accent.round(after: last)
+            #expect(round.count == 9 && Set(round) == Set(Accent.allCases))
             let all = (last.map { [$0] } ?? []) + round
             #expect(zip(all, all.dropFirst()).allSatisfy { $0 != $1 && !($0.isSweep && $1.isSweep) })
             openers.insert(round[0])

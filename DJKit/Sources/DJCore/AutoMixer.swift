@@ -22,15 +22,17 @@ public struct MixStep: Identifiable, Sendable, Equatable, Codable {
     public let playSeconds: Double?
     /// The curves of a `custom` transition. They also set its length.
     public let plan: TransitionPlan?
+    /// Effects while this track plays alone. Nil lets the app choose, empty means none.
+    public let effects: [PlannedAccent]?
 
     public init(
         trackID: Track.ID, style: MixStyle = .auto, beats: Int? = nil, startAt: Double? = nil, entryAt: Double? = nil,
         leaveAt: Double? = nil, landAt: Double? = nil, playSeconds: Double? = nil,
-        plan: TransitionPlan? = nil
+        plan: TransitionPlan? = nil, effects: [PlannedAccent]? = nil
     ) {
         (self.trackID, self.style, self.beats) = (trackID, style, beats)
         (self.startAt, self.entryAt, self.playSeconds) = (startAt, entryAt, playSeconds)
-        (self.leaveAt, self.landAt, self.plan) = (leaveAt, landAt, plan)
+        (self.leaveAt, self.landAt, self.plan, self.effects) = (leaveAt, landAt, plan, effects)
     }
 }
 
@@ -145,54 +147,27 @@ public final class AutoMixer {
     /// Since which position the current track has had the floor, and for how long it should.
     @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double, phraseStart: Double)?
     @ObservationIgnored private var lastStyle: MixStyle?
-    enum Accent: CaseIterable {
-        case flanger, filter, reverse, echo, phaser, pingPong, reverb, brake, stutter
-
-        var beats: Double {
-            switch self {
-            case .reverse, .brake, .stutter: 1
-            case .echo: 2
-            case .reverb: 4
-            case .flanger, .filter, .phaser, .pingPong: 8
-            }
-        }
-        /// These two sound alike, so they should not follow each other.
-        var isSweep: Bool { self == .flanger || self == .phaser }
-
-        /// Every accent once, in random order.
-        static func round(after last: Accent?) -> [Accent] {
-            while true {
-                let order = allCases.shuffled()
-                let all = (last.map { [$0] } ?? []) + order
-                if zip(all, all.dropFirst()).allSatisfy({ $0 != $1 && !($0.isSweep && $1.isSweep) }) { return order }
-            }
-        }
-
-        var effect: Effect? {
-            switch self {
-            case .flanger: .flanger
-            case .phaser: .phaser
-            case .pingPong: .pingPong
-            case .echo: .echo
-            case .reverb: .reverb
-            case .filter, .reverse, .brake, .stutter: nil
-            }
-        }
-
-        func depth(left: Double) -> Double {
-            switch self {
-            case .phaser: 0.68 * min(1, (8 - left) / 2, left / 2)
-            case .pingPong: 0.32 * min(1, (8 - left) / 2, left / 2)
-            case .flanger: 0.38 * min(1, (8 - left) / 2, left / 2)
-            case .filter: 0.32 * min((8 - left) / 6, left / 2)
-            case .reverse, .brake, .stutter: 0
-            case .echo: 0.30 * min(1, (2 - left) * 2)
-            case .reverb: 0.45 * min(1, (4 - left) / 2)
-            }
-        }
+    /// One accent on its way, in seconds of the track.
+    private struct Cue: Equatable {
+        let kind: Accent
+        let end: Double, beats: Double, amount: Double
+        /// Place in `effects`. Nil if the app chose it.
+        var planned: Int?
     }
 
-    @ObservationIgnored private var accent: (deck: DeckID, kind: Accent, savedAmount: Double, depth: Double)?
+    /// What became of an effect that an agent planned for the current track.
+    public struct EffectReport: Sendable, Equatable {
+        public enum Status: String, Sendable { case planned, playing, done, skipped }
+        public let accent: PlannedAccent
+        public internal(set) var status: Status
+    }
+
+    /// The agent's effects for the current track.
+    public private(set) var effects: [EffectReport] = []
+    /// Whether the app adds effects of its own to the current track.
+    public private(set) var choosesEffects = true
+
+    @ObservationIgnored private var accent: (deck: DeckID, cue: Cue, savedAmount: Double, depth: Double)?
     /// The accents to come. Starts in random order, or short sets would always get the same ones.
     @ObservationIgnored var accents = Accent.round(after: nil)
 
@@ -230,7 +205,7 @@ public final class AutoMixer {
         let style = plan?.style ?? .auto
         history[0].steps.append(MixStep(trackID: step.trackID, style: style,
             beats: plan.map { Int($0.beats) }, startAt: plan?.start, entryAt: entry,
-            playSeconds: step.playSeconds ?? dj.defaultPlaySeconds, plan: style == .custom ? step.plan : nil))
+            playSeconds: step.playSeconds ?? dj.defaultPlaySeconds, plan: style == .custom ? step.plan : nil, effects: step.effects))
         do {
             let data = try JSONEncoder().encode(history)
             dj.library.saveMixHistory(String(decoding: data, as: UTF8.self))
@@ -276,6 +251,10 @@ public final class AutoMixer {
         if let entry = step.entryAt ?? step.landAt, entry >= track.duration {
             throw Problem("\(step.landAt == nil ? "entry_at" : "land_at") is past the end of the track.")
         }
+        if let effects = step.effects {
+            try PlannedAccent.validate(effects, in: (track.duration, 60 / (track.bpm ?? 120)))
+            if !effects.isEmpty { try requireEffects(track.beatGrid) }
+        }
         let before = queue.last.flatMap { dj.library.track($0.trackID) } ?? audibleDeck.flatMap(dj.track(on:))
         if step.style.matchesBeats, let before { try requireMatch(before, track, for: step.style, rides: step.plan?.ridesTempo ?? false) }
         var step = step
@@ -298,6 +277,31 @@ public final class AutoMixer {
         plan!.awaitsStems = false
     }
 
+    /// Adds an effect to the track that is playing. Without `into`, it leads into the next bar line it can reach.
+    public func playEffect(_ kind: Accent, into: Double? = nil, beats: Double? = nil, amount: Double? = nil) throws {
+        try requireControl()
+        guard transition == nil else { throw Problem("A transition is running. Try again when it is over.") }
+        guard control == .mixing, let deck = audibleDeck, floor?.deck == deck else { throw Problem("No track of the agent is playing.") }
+        try requireEffects(dj.beatGrid(deck))
+        let period = 60 / (dj.trackBPM(deck) ?? 120), now = dj.position(deck)
+        let length = (beats ?? kind.usualBeats) * period
+        // Two ticks to spare, or the start would already be over.
+        let earliest = now + length + 2 * Self.lead
+        let new = PlannedAccent(
+            effect: kind, into: snap(into ?? earliest, on: deck, into == nil ? .up : .toNearestOrEven), beats: beats, amount: amount)
+        try new.validate()
+        guard new.into >= earliest else { throw Problem("That moment is too close. The track is at \(now.plain) seconds.") }
+        guard new.into <= (plan?.start ?? .infinity) + 0.01 else { throw Problem("The next transition starts before that.") }
+        let open = effects.filter { $0.status == .planned || $0.status == .playing }.map(\.accent)
+        try PlannedAccent.validate(open + [new], in: (dj.deck(deck).duration, period))
+        effects.append(EffectReport(accent: new, status: .planned))
+    }
+
+    private func requireEffects(_ grid: BeatGrid?) throws {
+        guard dj.autoEffects else { throw Problem("The user turned off effects between transitions in Settings.") }
+        guard grid != nil else { throw Problem("Effects need a track with a known BPM.") }
+    }
+
     public func clearQueue() throws {
         try requireControl()
         dropQueue()
@@ -312,6 +316,7 @@ public final class AutoMixer {
         if let transition { restoreEffectAmounts(transition) }
         dropQueue()
         transition = nil
+        effects = []
         for deck in DeckID.allCases { dj.perform(.pause(deck)) }
         currentMix = nil
         control = .idle
@@ -352,7 +357,7 @@ public final class AutoMixer {
     /// Leaves everything as it sounds right now. The queue stays, in case the user hands the mix back.
     public func takeOver() {
         guard control == .mixing else { return }
-        if accent?.kind == .stutter { endAccent() } // nobody would let go of the pad
+        if accent?.cue.kind == .stutter { endAccent() } // nobody would let go of the pad
         control = .user
         transition = nil
         plan = nil
@@ -410,67 +415,96 @@ public final class AutoMixer {
 
     // MARK: Effects between transitions
 
-    /// Finish on an eight-bar boundary, leaving at least one bar clear before the next mix.
     private func updateAccent(on deck: DeckID) {
         guard let floor, floor.deck == deck, let grid = dj.beatGrid(deck) else { return endAccent() }
-        let period = 60 / grid.bpm
-        let now = dj.position(deck)
-        let beat = (now - floor.phraseStart) / period
-        let boundary = (beat / 32).rounded(.up) * 32
-        let end = floor.phraseStart + boundary * period
-        let limit = min(plan?.start ?? .infinity, dj.deck(deck).duration)
-        // Skip the opening and leave a full phrase dry between accents.
-        let first = (((floor.since - floor.phraseStart) / period + 24) / 32).rounded(.up) * 32
-        let left = boundary - beat
-        guard boundary >= first, (boundary - first).truncatingRemainder(dividingBy: 64) == 0,
-              left > 0, left <= 8, end + 4 * period <= limit else { return endAccent() }
-
-        let kind = accent?.kind ?? accents[0]
+        let period = 60 / grid.bpm, now = dj.position(deck)
+        // Too late to begin: a transition or another effect was in the way.
+        for i in effects.indices where effects[i].status == .planned {
+            if (effects[i].accent.into - now) / period <= effects[i].accent.beats - 0.5 { effects[i].status = .skipped }
+        }
+        guard let cue = accent?.cue ?? nextCue(on: deck, at: now, period: period) else { return }
+        let left = (cue.end - now) / period
+        let clear = cue.planned == nil ? 4 * period : -0.01 // the app's own effects leave a bar dry before the mix
+        guard left > 0, left <= cue.beats, cue.end + clear <= min(plan?.start ?? .infinity, dj.deck(deck).duration) else {
+            return endAccent()
+        }
         // Let go a little early, since a late tick would swallow the kick on the boundary.
-        if accent?.kind == .stutter, left * period <= Self.lead * 1.5 { return endAccent() }
-        let depth = kind.depth(left: left) * dj.accentStrength
+        if accent != nil, cue.kind == .stutter, left * period <= Self.lead * 1.5 { return endAccent() }
+
+        let depth = cue.kind.shape(left: left, of: cue.beats) * cue.amount * dj.accentStrength
         if accent == nil {
             let state = dj.deck(deck)
             // Avoid joining halfway through a sweep after a long transition.
-            guard left <= kind.beats, left > kind.beats - 0.5,
-                  state.effects.isEmpty, state.filter == 0, state.slipPad == nil else { return }
-            accent = (deck, kind, state.effectAmount, depth)
-            accents.removeFirst()
-            if accents.isEmpty { accents = Accent.round(after: kind) }
-            switch kind {
+            guard left > cue.beats - 0.5, state.effects.isEmpty, state.filter == 0, state.slipPad == nil else { return }
+            accent = (deck, cue, state.effectAmount, depth)
+            if let index = cue.planned {
+                effects[index].status = .playing
+            } else {
+                accents.removeFirst()
+                if accents.isEmpty { accents = Accent.round(after: cue.kind) }
+            }
+            switch cue.kind {
             case .reverse: dj.perform(.slipReverse(deck, beats: left))
             case .brake: dj.perform(.brakeEcho(deck))
             case .stutter: dj.perform(.setSlipPad(deck, .stutter))
             default: break
             }
-            if let effect = kind.effect {
+            if let effect = cue.kind.effect {
                 dj.perform(.setEffectAmount(deck, depth))
                 dj.perform(.setEffect(deck, effect, true))
                 return
             }
         }
         accent?.depth = depth
-        if kind == .filter {
+        if cue.kind == .filter {
             dj.perform(.setFilter(deck, depth))
-        } else if kind.effect != nil, dj.deck(deck).effectAmount != depth {
+        } else if cue.kind.effect != nil, dj.deck(deck).effectAmount != depth {
             dj.perform(.setEffectAmount(deck, depth))
         }
+    }
+
+    /// The accent due now, if any. The agent's come first.
+    private func nextCue(on deck: DeckID, at now: Double, period: Double) -> Cue? {
+        for (i, report) in effects.enumerated() where report.status == .planned {
+            let one = report.accent
+            guard one.span(period: period).contains(now) else { continue }
+            return Cue(kind: one.effect, end: one.into, beats: one.beats, amount: one.amount ?? one.effect.usualAmount ?? 0, planned: i)
+        }
+        guard choosesEffects, let floor else { return nil }
+        // Finish on an eight-bar boundary. Skip the opening and leave a full phrase dry between accents.
+        let boundary = ((now - floor.phraseStart) / period / 32).rounded(.up) * 32
+        let first = (((floor.since - floor.phraseStart) / period + 24) / 32).rounded(.up) * 32
+        guard boundary >= first, (boundary - first).truncatingRemainder(dividingBy: 64) == 0 else { return nil }
+        let kind = accents[0], end = floor.phraseStart + boundary * period
+        let cue = Cue(kind: kind, end: end, beats: kind.usualBeats, amount: kind.usualAmount ?? 0)
+        // Stay four bars away from anything the agent planned.
+        let near = (end - (cue.beats + 16) * period)..<(end + 16 * period)
+        guard !effects.contains(where: { $0.status != .skipped && $0.accent.span(period: period).overlaps(near) }) else { return nil }
+        return cue
     }
 
     private func endAccent() {
         guard let accent else { return }
         self.accent = nil
+        if let index = accent.cue.planned, effects.indices.contains(index) { effects[index].status = .done }
         // On hand-back, preserve any controls the user moved during the accent.
         let state = dj.deck(accent.deck)
-        if let effect = accent.kind.effect {
+        if let effect = accent.cue.kind.effect {
             if state.effects.contains(effect) { dj.perform(.setEffect(accent.deck, effect, false)) }
             if state.effectAmount == accent.depth {
                 dj.perform(.setEffectAmount(accent.deck, accent.savedAmount))
             }
-        } else if accent.kind == .filter, state.filter == accent.depth {
+        } else if accent.cue.kind == .filter, state.filter == accent.depth {
             dj.perform(.setFilter(accent.deck, 0))
-        } else if accent.kind == .stutter, state.slipPad == .stutter {
+        } else if accent.cue.kind == .stutter, state.slipPad == .stutter {
             dj.perform(.setSlipPad(accent.deck, nil))
+        }
+    }
+
+    private func takeEffects(_ step: MixStep, on deck: DeckID) {
+        choosesEffects = step.effects == nil
+        effects = (step.effects ?? []).map {
+            EffectReport(accent: PlannedAccent(effect: $0.effect, into: snap($0.into, on: deck), beats: $0.beats, amount: $0.amount), status: .planned)
         }
     }
 
@@ -537,6 +571,7 @@ public final class AutoMixer {
         latest = nil
         remember(step, entry: entry)
         floor = (deck, entry, step.playSeconds ?? dj.defaultPlaySeconds, map.phraseStart)
+        takeEffects(step, on: deck)
         took(step)
         changes += 1
     }
@@ -661,6 +696,7 @@ public final class AutoMixer {
         if transition.isNewRunning { dj.perform(.play(new)) }
         remember(step, entry: plan.entry, plan: plan)
         floor = (new, plan.landing, step.playSeconds ?? dj.defaultPlaySeconds, plan.phraseStart)
+        takeEffects(step, on: new)
         lastStyle = plan.style
         latest = outline(step, plan, from: old)
         took(step)

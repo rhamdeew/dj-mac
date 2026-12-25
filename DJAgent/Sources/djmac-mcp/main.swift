@@ -21,6 +21,18 @@ func pairs(_ description: String) -> Value {
      "items": ["type": "array", "items": ["type": "number"], "minItems": 2, "maxItems": 2]]
 }
 
+let effect: Value = [
+    "type": "string", "enum": ["flanger", "phaser", "filter", "echo", "ping_pong", "reverb", "brake", "stutter", "reverse"],
+    "description": """
+    flanger: jet sweep for drums and build-ups. phaser: slow swirl for pads and grooves. filter: rises to treble, then the bass \
+    returns; for a drop. echo: repeats the last hits. ping_pong: repeats left and right; for sparse parts. reverb: washes out; for \
+    vocals and breakdowns. brake: slows to a stop with an echo. stutter: chops into fast repeats. reverse: plays backwards.
+    """,
+]
+let effectBeats = "Length in beats. Default 8 for flanger, phaser, filter and ping_pong, 4 for reverb, 2 for echo, 1 for the rest. " +
+    "2 to 32, but stutter 1 to 4, reverse 1 to 2, brake 1"
+let effectAmount = number("Peak strength, 0 to 1. Default 0.3 to 0.7, depending on the effect. filter: -1 to 1, negative keeps only the bass. Not for brake, stutter and reverse")
+
 /// How to overlap two tracks. Shared by queue_track and check_transition.
 let transition: [String: Value] = [
     "beats": integer("Transition length, 4 to 128. Default 32; 64 for long_blend and double_drop, 16 for build_drop, chop and loop_roll, 8 for echo. Required for custom"),
@@ -106,7 +118,31 @@ let tools = [
                 """,
             ],
             "play_seconds": number("About how long THIS track plays before the next takes over. Defaults to the app setting, initially 90"),
+            "effects": [
+                "type": "array",
+                "description": """
+                Effects while THIS track plays alone, not during transitions. Omit to let the app add a few by itself; an empty list means none. \
+                Each leads into a moment and ends there. One every 16 bars or so is enough, and they must not overlap.
+                """,
+                "items": [
+                    "type": "object", "required": ["effect", "into"], "additionalProperties": false,
+                    "properties": [
+                        "effect": effect, "beats": number(effectBeats), "amount": effectAmount,
+                        "into": number("Seconds into THIS track where the effect ends, such as a drop or the start of a section. Moves to the nearest bar"),
+                    ],
+                ],
+            ],
         ].merging(transition) { old, _ in old }, required: ["track_id"])),
+    Tool(
+        name: "play_effect",
+        description: """
+        Adds one effect to the track that is playing now, on the beat. For requests in the moment; plan the others with effects in \
+        queue_track. get_state lists the effects of the playing track and whether each was done or skipped.
+        """,
+        inputSchema: schema([
+            "effect": effect, "beats": integer(effectBeats), "amount": effectAmount,
+            "into": number("Seconds into the playing track where the effect ends. Default: the next bar it can reach"),
+        ], required: ["effect"])),
     Tool(
         name: "check_transition",
         description: """

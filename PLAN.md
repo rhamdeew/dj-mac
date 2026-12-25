@@ -81,3 +81,4 @@ Later: streaming services, more than two decks.
 2. [x] Custom transitions: agents send curves for the fader, EQ, filter, tempo, stems, effects and loops. The app performs them.
 3. [x] Show agents bar length, vocal lines, drums and stem state, and let them check a transition before queueing it.
 4. [x] Use all effects as accents between transitions, each once in random order before any repeats.
+5. [x] Let agents plan effects for each track and add one to the playing track. The app fills in when they do not.

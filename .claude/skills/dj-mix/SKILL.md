@@ -93,9 +93,25 @@ If it has a `note` or shows a problem, `clear_queue` and queue again. Say what `
 
 ## Effects
 
-- Between transitions the app adds short accents by itself: flanger, phaser, filter, echo, ping-pong, reverb, brake echo,
-  stutter and slip reverse. It uses each once, in random order, before repeating any. You cannot choose them, so do not promise one.
-- You choose effects only in `custom` transitions: echo, reverb, flanger, phaser or ping_pong, one per track.
+While a track plays alone, you decide about its effects with `effects` in `queue_track`. The app performs them on the beat.
+
+- Each effect leads `into` a moment and ends there. Use times from `drops`, `breakdowns` or `sections`.
+- Only times between where the track lands and where the next transition starts will play.
+- One or two per track. Leave a calm set or a strong vocal alone: an empty list means no effects.
+- Vary them across the set, and never use one twice in a row. Pick by what happens at that moment:
+
+| Moment | Effects |
+|---|---|
+| Into a drop, or `bass in` | `filter` 8 beats, `stutter` 1-2 beats, `brake` |
+| Into a breakdown, or `bass out` | `reverb` 4 beats, `echo` 2 beats |
+| Long groove that needs movement | `phaser` or `flanger`, 8-16 beats |
+| Sparse melody or percussion | `ping_pong` 8 beats |
+| Surprise, once or twice a set | `reverse` 1 beat |
+
+- If you leave `effects` out, the app adds a few by itself in random order. Do that when you did not call `get_track`.
+- `play_effect` adds one now, for requests such as "add some echo".
+- `effects` in `get_state` shows whether each one was done or skipped. If `effects_enabled` is false, the user turned them off: queue without.
+- Inside a transition, effects come from `custom` curves: echo, reverb, flanger, phaser or ping_pong, one per track.
 
 ## While it runs
 

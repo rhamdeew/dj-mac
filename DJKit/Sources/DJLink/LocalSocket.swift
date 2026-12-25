@@ -113,6 +113,18 @@ public struct AgentRequest: Codable, Sendable {
         public init(control: String, points: [[Double]]) { (self.control, self.points) = (control, points) }
     }
 
+    /// An effect that ends at a moment of the track.
+    public struct Effect: Codable, Sendable {
+        public var effect: String
+        public var into: Double
+        public var beats: Double?
+        public var amount: Double?
+
+        public init(effect: String, into: Double, beats: Double? = nil, amount: Double? = nil) {
+            (self.effect, self.into, self.beats, self.amount) = (effect, into, beats, amount)
+        }
+    }
+
     public struct Arguments: Codable, Sendable {
         public var query: String?
         public var min_bpm: Double?
@@ -133,6 +145,10 @@ public struct AgentRequest: Codable, Sendable {
         public var handover: Double?
         public var moves: [Move]?
         public var loops: [[Double]]?
+        public var effects: [Effect]?
+        public var effect: String?
+        public var into: Double?
+        public var amount: Double?
 
         public init() {}
     }
