@@ -119,6 +119,7 @@ public final class AgentServer {
         let next_transition_in_seconds: Double?
         /// What the app will do next and did last, with `auto` resolved. Next is missing until its track has loaded.
         let next_transition: Transition?, latest_transition: Transition?
+        /// Heard since the app was opened, also if the user played them.
         let played_track_ids: [Int64]
         let last_problem: String?
         /// Whether the user turned Stems on. Styles that move stems need it.
@@ -168,7 +169,7 @@ public final class AgentServer {
                 playing.map { rounded(max(start - dj.position($0), 0) / (1 + dj.deck($0).tempo)) }
             },
             next_transition: mixer.next.map(Transition.init), latest_transition: mixer.latest.map(Transition.init),
-            played_track_ids: mixer.played,
+            played_track_ids: dj.playedTracks,
             last_problem: mixer.lastProblem, stems_enabled: dj.stemsEnabled,
             effects_enabled: dj.autoEffects, effects: mixer.effects.map { State.Effect($0.accent, status: $0.status.rawValue) },
             app_chooses_effects: dj.autoEffects && mixer.choosesEffects, warnings: warnings)

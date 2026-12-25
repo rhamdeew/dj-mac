@@ -125,6 +125,13 @@ public final class DJController {
     private var stemJobs: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
+    /// Tracks the audience has heard since the app was opened, oldest first.
+    public private(set) var playedTracks: [Track.ID] = []
+    /// How much of the track on each deck the audience has heard, in seconds.
+    @ObservationIgnored private var heard: [DeckID: (url: URL?, position: Double, seconds: Double)] = [:]
+    /// Shorter plays are checks or mistakes.
+    private static let countsAsPlayed = 10.0
+
     /// Selected rows of the library list.
     public var librarySelection: Set<Track.ID> = []
     /// The library list as shown, so that `browse` follows its search and order.
@@ -400,6 +407,30 @@ public final class DJController {
     /// Waits for a load in progress, if any.
     public func waitForLoad(_ deck: DeckID) async { await loads[deck]?.value }
 
+    func markPlayed(_ id: Track.ID) {
+        if !playedTracks.contains(id) { playedTracks.append(id) }
+    }
+
+    /// Lets tracks count as new again, for the user and for agents.
+    public func forgetPlayed(_ ids: Set<Track.ID>) { playedTracks.removeAll(where: ids.contains) }
+
+    private func noticePlayedTracks() {
+        for deck in DeckID.allCases {
+            let url = decks[deck]!.url, now = engine.position(deck)
+            guard let last = heard[deck], last.url == url else {
+                heard[deck] = (url, now, 0)
+                continue
+            }
+            // Seeks are not listening. Neither is a deck that is faded out, for example while cued in the headphones.
+            let step = now - last.position
+            let isHeard = decks[deck]!.isPlaying && gain(deck) > 0.1 && (0..<1).contains(step)
+            let seconds = last.seconds + (isHeard ? step : 0)
+            heard[deck] = (url, now, seconds)
+            // Once per load, so that a mark the user removed stays away.
+            if last.seconds < Self.countsAsPlayed, seconds >= Self.countsAsPlayed, let track = track(on: deck) { markPlayed(track.id) }
+        }
+    }
+
     /// Picks up changes made by the audio thread, such as reaching the end of a track.
     func refresh() {
         engine.collectGarbage()
@@ -418,6 +449,7 @@ public final class DJController {
             if decks[deck]!.isPlaying != playing { decks[deck]!.isPlaying = playing }
         }
         autoMixer.tick()
+        noticePlayedTracks()
         advanceBlend()
         followTempo()
         keepBeatsAligned()

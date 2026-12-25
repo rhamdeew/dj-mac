@@ -555,6 +555,7 @@ public final class AutoMixer {
         prepared = nil
         plan = nil
         played.append(step.trackID)
+        dj.markPlayed(step.trackID)
     }
 
     private func startFirst(_ step: MixStep, on deck: DeckID) {

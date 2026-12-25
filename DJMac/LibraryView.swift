@@ -51,9 +51,10 @@ struct LibraryView: View {
 
     var body: some View {
         let rows = filteredRows
+        let played = Set(dj.playedTracks)
         VStack(spacing: 0) {
             toolbar(count: rows.count)
-            table(rows)
+            table(rows, played: played)
                 .overlay { emptyState(isEmpty: rows.isEmpty) }
                 .onChange(of: rows.map(\.id), initial: true) { _, ids in dj.visibleTracks = ids }
         }
@@ -184,7 +185,7 @@ struct LibraryView: View {
         .foregroundStyle(.secondary)
     }
 
-    private func table(_ rows: [Track]) -> some View {
+    private func table(_ rows: [Track], played: Set<Track.ID>) -> some View {
         ScrollViewReader { scroll in
         Table(of: Track.self, selection: Binding(get: { dj.librarySelection }, set: { dj.librarySelection = $0 }),
               sortOrder: activeSource == nil ? $order : $listOrder) {
@@ -195,7 +196,11 @@ struct LibraryView: View {
                             .frame(width: 16, height: 16)
                             .background($0.color, in: RoundedRectangle(cornerRadius: 3))
                     }
-                    Text(track.title)
+                    Text(track.title).foregroundStyle(played.contains(track.id) ? .secondary : .primary)
+                    if played.contains(track.id) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(.green)
+                            .help("Played since DJ Mac was opened").accessibilityLabel("Played")
+                    }
                 }
             }
             .width(min: 160, ideal: 250)
@@ -256,6 +261,10 @@ struct LibraryView: View {
             }
         }
         if !tracks.isEmpty {
+            if !ids.isDisjoint(with: dj.playedTracks) {
+                Button("Mark as Not Played") { dj.forgetPlayed(ids) }
+                Divider()
+            }
             if dj.stemsEnabled {
                 Button(tracks.count == 1 ? "Prepare Stems" : "Prepare Stems for \(tracks.count) Tracks") { dj.prepareBatch(ids) }
                     .disabled(dj.batchTrack != nil)

@@ -636,6 +636,30 @@ struct AutoMixTests {
         #expect(dj.deck(.a).effects.isEmpty && dj.position(.a) > 18)
     }
 
+    @Test func marksTracksTheAudienceHeard() async throws {
+        let first = try await track(bpm: 120, seconds: 40), second = try await track(bpm: 120, seconds: 40)
+        for (deck, id) in [(DeckID.a, first), (.b, second)] {
+            dj.send(.load(deck, try #require(library.track(id)).url))
+            await dj.waitForLoad(deck)
+        }
+        dj.send(.setCrossfader(-1)) // B plays unheard
+        for deck in DeckID.allCases { dj.send(.play(deck)) }
+        try await run(upTo: 5)
+        dj.send(.seek(.a, 20))
+        try await run(upTo: 3)
+        #expect(dj.playedTracks.isEmpty)
+        try await run(upTo: 3)
+        #expect(dj.playedTracks == [first])
+        dj.forgetPlayed([first])
+        try await run(upTo: 1)
+        #expect(dj.playedTracks.isEmpty)
+        dj.send(.setCrossfader(1))
+        try await run(upTo: 11)
+        #expect(dj.playedTracks == [second])
+        let reply = await AgentServer(dj: dj).handle(AgentRequest(tool: "get_state", arguments: .init()))
+        #expect(reply.text.contains(#""played_track_ids":[\#(second)]"#))
+    }
+
     @Test func takeoverLetsGoOfTheStutter() async throws {
         mixer.accents = [.stutter]
         try mixer.add(MixStep(trackID: try await track(bpm: 120)))

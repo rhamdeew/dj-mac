@@ -83,3 +83,4 @@ Later: streaming services, more than two decks.
 4. [x] Use all effects as accents between transitions, each once in random order before any repeats.
 5. [x] Let agents plan effects for each track and add one to the playing track. The app fills in when they do not.
 6. [x] Find the most exciting passages of each track and show them to agents.
+7. [x] Mark tracks in the library that were played since the app was opened.
