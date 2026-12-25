@@ -51,6 +51,26 @@ struct ControllerTests {
         #expect(dj.syncLeader == nil)
     }
 
+    @Test func screenStaysOnOnlyWhilePlaying() throws {
+        #expect(!dj.isHoldingScreenAwake)
+        press(1, 0x00)
+        dj.refresh()
+        #expect(dj.isHoldingScreenAwake)
+        dj.setKeepsScreenAwake(false)
+        #expect(!dj.isHoldingScreenAwake)
+        dj.setKeepsScreenAwake(true)
+        #expect(dj.isHoldingScreenAwake)
+        press(1, 0x00)
+        dj.refresh()
+        #expect(!dj.isHoldingScreenAwake)
+
+        let suite = "djmac-test-\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: suite))
+        defer { settings.removePersistentDomain(forName: suite) }
+        DJController(engine: engine, library: library, settings: settings).setKeepsScreenAwake(false)
+        #expect(!DJController(engine: engine, library: library, settings: settings).keepsScreenAwake)
+    }
+
     @Test func padsFollowThePadMode() throws {
         press(4, 0x02)
         #expect(dj.track(on: .a)?.hotCues == [1: 0])

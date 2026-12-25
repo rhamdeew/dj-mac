@@ -31,6 +31,10 @@ struct DJSettings: View {
                     Text("Effect depth")
                 }.disabled(!dj.autoEffects)
             }
+            Section("Display") {
+                Toggle("Keep screen on while playing",
+                       isOn: Binding(get: { dj.keepsScreenAwake }, set: { dj.setKeepsScreenAwake($0) }))
+            }
             Section("Stem storage") {
                 Picker("Cache limit", selection: Binding(get: { dj.stemCache.byteLimit >> 30 }, set: { size in
                     dj.setStemCacheLimit(size)
@@ -49,7 +53,7 @@ struct DJSettings: View {
             .disabled(busy || dj.hasPendingStemJobs)
         }
         .formStyle(.grouped)
-        .frame(width: 465, height: 610)
+        .frame(width: 465, height: 690)
         .task(id: dj.hasPendingStemJobs) {
             if !dj.hasPendingStemJobs { await updateCache() }
         }

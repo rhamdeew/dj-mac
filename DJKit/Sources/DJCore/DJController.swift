@@ -110,6 +110,10 @@ public final class DJController {
     public private(set) var defaultPlaySeconds = AutoMixer.usualPlayTime
     public private(set) var autoEffects = true
     public private(set) var accentStrength = 1.0
+    /// Keeps the display on and the Mac awake while a deck plays.
+    public private(set) var keepsScreenAwake = true
+    @ObservationIgnored private var wakeActivity: (any NSObjectProtocol)?
+    var isHoldingScreenAwake: Bool { wakeActivity != nil }
     public private(set) var stemCache: StemCache
     public private(set) var batchDone = 0
     public private(set) var batchTotal = 0
@@ -144,6 +148,7 @@ public final class DJController {
             defaultPlaySeconds = value
         }
         autoEffects = settings?.object(forKey: "autoEffects") as? Bool ?? true
+        keepsScreenAwake = settings?.object(forKey: "keepsScreenAwake") as? Bool ?? true
         if let value = settings?.object(forKey: "accentStrength") as? Double, (0.1...1).contains(value) {
             accentStrength = value
         }
@@ -173,6 +178,23 @@ public final class DJController {
         guard (0.1...1).contains(value) else { return }
         accentStrength = value
         settings?.set(value, forKey: "accentStrength")
+    }
+
+    public func setKeepsScreenAwake(_ enabled: Bool) {
+        keepsScreenAwake = enabled
+        settings?.set(enabled, forKey: "keepsScreenAwake")
+        updateWakeActivity()
+    }
+
+    private func updateWakeActivity() {
+        let needed = keepsScreenAwake && DeckID.allCases.contains { engine.isPlaying($0) }
+        if needed, wakeActivity == nil {
+            wakeActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "Playing music")
+        } else if !needed, let activity = wakeActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            wakeActivity = nil
+        }
     }
 
     public func setStemCacheLimit(_ gib: Int) {
@@ -399,6 +421,7 @@ public final class DJController {
         advanceBlend()
         followTempo()
         keepBeatsAligned()
+        updateWakeActivity()
     }
 
     private func chooseOutputs(main: String?, headphones: String?) {
