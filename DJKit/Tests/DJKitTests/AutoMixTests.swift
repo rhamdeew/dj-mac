@@ -509,6 +509,7 @@ struct AutoMixTests {
     @Test func accentsFollowPhrasesEvenOnTheLastTrack() async throws {
         let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 182)
         dj.perform(.setEffectAmount(.a, 0.65))
+        mixer.accents = [.flanger, .filter, .reverse, .echo, .phaser, .pingPong]
         try mixer.add(MixStep(trackID: id, entryAt: 0.3))
         try await run(upTo: 1) { mixer.queue.isEmpty }
         func at(_ seconds: Double) async throws {
@@ -546,7 +547,56 @@ struct AutoMixTests {
         }
     }
 
+    @Test func accentsUseReverbBrakeAndStutter() async throws {
+        let id = try await track(bpm: 120, firstBeat: 0.3, seconds: 100)
+        dj.perform(.setEffectAmount(.a, 0.65))
+        mixer.accents = [.reverb, .brake, .stutter]
+        try mixer.add(MixStep(trackID: id, entryAt: 0.3))
+        try await run(upTo: 1) { mixer.queue.isEmpty }
+        func at(_ seconds: Double, for time: Double) async throws {
+            dj.perform(.seek(.a, seconds))
+            try await run(upTo: time)
+        }
+        try await at(14.3, for: 1.5)
+        #expect(dj.deck(.a).effects == [.reverb] && abs(dj.deck(.a).effectAmount - 0.45) < 0.001)
+        try await run(upTo: 0.7)
+        #expect(dj.deck(.a).effects.isEmpty && dj.deck(.a).effectAmount == 0.65)
+        try await at(47.7, for: 0.4)
+        #expect(dj.deck(.a).isBraking)
+        try await run(upTo: 0.6)
+        #expect(!dj.deck(.a).isBraking)
+        try await at(79.7, for: 0.4)
+        #expect(dj.deck(.a).slipPad == .stutter)
+        try await run(upTo: 0.2) { dj.deck(.a).slipPad == nil }
+        #expect(dj.deck(.a).slipPad == nil && dj.position(.a) <= 80.31) // off before the kick
+    }
+
+    @Test func takeoverLetsGoOfTheStutter() async throws {
+        mixer.accents = [.stutter]
+        try mixer.add(MixStep(trackID: try await track(bpm: 120)))
+        try await run(upTo: 1) { mixer.queue.isEmpty }
+        dj.perform(.seek(.a, 15.4))
+        try await run(upTo: 0.3)
+        #expect(dj.deck(.a).slipPad == .stutter)
+        dj.send(.setCrossfader(-0.9))
+        #expect(mixer.control == .user && dj.deck(.a).slipPad == nil)
+    }
+
+    @Test func accentRoundsUseEverythingOnceInVaryingOrder() {
+        var last: AutoMixer.Accent?, openers: Set<AutoMixer.Accent> = []
+        for _ in 0..<200 {
+            let round = AutoMixer.Accent.round(after: last)
+            #expect(round.count == 9 && Set(round) == Set(AutoMixer.Accent.allCases))
+            let all = (last.map { [$0] } ?? []) + round
+            #expect(zip(all, all.dropFirst()).allSatisfy { $0 != $1 && !($0.isSweep && $1.isSweep) })
+            openers.insert(round[0])
+            last = round.last
+        }
+        #expect(openers.count > 4)
+    }
+
     @Test func takeoverFreezesAnAccent() async throws {
+        mixer.accents = [.flanger]
         try mixer.add(MixStep(trackID: try await track(bpm: 120)))
         try await run(upTo: 1) { mixer.queue.isEmpty }
         dj.perform(.seek(.a, 12))

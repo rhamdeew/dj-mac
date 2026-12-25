@@ -91,6 +91,12 @@ That is fine for most sets. To do better, use the `sections` from `get_track`:
 After queueing, check `next_transition` in `get_state`: the real style, the tempo change and whether the keys match.
 If it has a `note` or shows a problem, `clear_queue` and queue again. Say what `latest_transition` reports, not what you asked for.
 
+## Effects
+
+- Between transitions the app adds short accents by itself: flanger, phaser, filter, echo, ping-pong, reverb, brake echo,
+  stutter and slip reverse. It uses each once, in random order, before repeating any. You cannot choose them, so do not promise one.
+- You choose effects only in `custom` transitions: echo, reverb, flanger, phaser or ping_pong, one per track.
+
 ## While it runs
 
 - `last_problem` explains a track that was skipped. Queue a replacement.

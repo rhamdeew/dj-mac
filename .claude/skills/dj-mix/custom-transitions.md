@@ -18,6 +18,12 @@ that no built-in style uses well, or when the user asks for something special. O
 - Make changes on beats 0, 16, 32 and so on. Jumps fit the first beat of a bar, slow curves fit 8 beats or more.
 - At `fader` 0.5 both tracks are equally loud. Do not rest there with two full melodies in clashing keys.
 - Keep `echo`, `reverb` and `ping_pong` on the old track, at 0.6 or less, near its end.
+- Vary the effect from one custom transition to the next, and pick it for the moment. `flanger` is not the default:
+  - `reverb`: vocals, melodies and breakdowns that should fade into space.
+  - `echo`: a last word or hit that should repeat in time.
+  - `ping_pong`: a sparse melody or percussion, for width.
+  - `phaser`: pads, chords and slow grooves, 8 beats or more.
+  - `flanger`: drums, noise and build-ups.
 - Tracks more than 8% apart in tempo need a `tempo` curve that reaches 1 by the handover.
 - Stem controls need `stems_prepared` for that track and `stems_enabled` in `get_state`. Otherwise the app plays `bass_swap`.
 

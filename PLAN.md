@@ -47,7 +47,7 @@ Later: streaming services, more than two decks.
    - FX — toggle Phaser or Ping (ping-pong delay), tap Brake for a one-beat brake echo, or hold Stutter.
    - Roll — hold to repeat 1, 1/2, 1/4 or 1/8 beat. Release to return to the moving track.
    - Slice — hold a numbered pad to repeat that beat from the current eight-beat group. Requires a beat grid.
-   - Automix also uses Phaser and Ping as short accents. The other four effects are manual.
+   - Automix also uses Phaser, Ping, Brake and Stutter as short accents. Roll and Slice are manual.
 5. [x] Separate stems for independent vocal, drum, bass and other instrument mixing.
    - Stems starts off each launch. Enable it beside REC, then prepare the loaded track locally with Demucs on either deck.
    - Click to mute, drag vertically to adjust level, or right-click to solo or restore all parts.
@@ -80,3 +80,4 @@ Later: streaming services, more than two decks.
 1. [x] Eight more transition styles: EQ swap, long blend, double drop, loop out, build drop, chop, vocal over and drum swap.
 2. [x] Custom transitions: agents send curves for the fader, EQ, filter, tempo, stems, effects and loops. The app performs them.
 3. [x] Show agents bar length, vocal lines, drums and stem state, and let them check a transition before queueing it.
+4. [x] Use all effects as accents between transitions, each once in random order before any repeats.

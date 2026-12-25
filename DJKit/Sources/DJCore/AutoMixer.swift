@@ -145,17 +145,37 @@ public final class AutoMixer {
     /// Since which position the current track has had the floor, and for how long it should.
     @ObservationIgnored private var floor: (deck: DeckID, since: Double, seconds: Double, phraseStart: Double)?
     @ObservationIgnored private var lastStyle: MixStyle?
-    private enum Accent: CaseIterable {
-        case flanger, filter, reverse, echo, phaser, pingPong
+    enum Accent: CaseIterable {
+        case flanger, filter, reverse, echo, phaser, pingPong, reverb, brake, stutter
 
-        var beats: Double { self == .reverse ? 1 : self == .echo ? 2 : 8 }
+        var beats: Double {
+            switch self {
+            case .reverse, .brake, .stutter: 1
+            case .echo: 2
+            case .reverb: 4
+            case .flanger, .filter, .phaser, .pingPong: 8
+            }
+        }
+        /// These two sound alike, so they should not follow each other.
+        var isSweep: Bool { self == .flanger || self == .phaser }
+
+        /// Every accent once, in random order.
+        static func round(after last: Accent?) -> [Accent] {
+            while true {
+                let order = allCases.shuffled()
+                let all = (last.map { [$0] } ?? []) + order
+                if zip(all, all.dropFirst()).allSatisfy({ $0 != $1 && !($0.isSweep && $1.isSweep) }) { return order }
+            }
+        }
+
         var effect: Effect? {
             switch self {
             case .flanger: .flanger
             case .phaser: .phaser
             case .pingPong: .pingPong
-            case .filter, .reverse: nil
             case .echo: .echo
+            case .reverb: .reverb
+            case .filter, .reverse, .brake, .stutter: nil
             }
         }
 
@@ -165,14 +185,16 @@ public final class AutoMixer {
             case .pingPong: 0.32 * min(1, (8 - left) / 2, left / 2)
             case .flanger: 0.38 * min(1, (8 - left) / 2, left / 2)
             case .filter: 0.32 * min((8 - left) / 6, left / 2)
-            case .reverse: 0
+            case .reverse, .brake, .stutter: 0
             case .echo: 0.30 * min(1, (2 - left) * 2)
+            case .reverb: 0.45 * min(1, (4 - left) / 2)
             }
         }
     }
 
     @ObservationIgnored private var accent: (deck: DeckID, kind: Accent, savedAmount: Double, depth: Double)?
-    @ObservationIgnored private var nextAccent = 0
+    /// The accents to come. Starts in random order, or short sets would always get the same ones.
+    @ObservationIgnored var accents = Accent.round(after: nil)
 
     /// Up to this speed change `auto` keeps both tracks together. Beyond it, one of them would sound off for too long.
     private static let comfortableStretch = 0.08
@@ -330,6 +352,7 @@ public final class AutoMixer {
     /// Leaves everything as it sounds right now. The queue stays, in case the user hands the mix back.
     public func takeOver() {
         guard control == .mixing else { return }
+        if accent?.kind == .stutter { endAccent() } // nobody would let go of the pad
         control = .user
         transition = nil
         plan = nil
@@ -402,17 +425,23 @@ public final class AutoMixer {
         guard boundary >= first, (boundary - first).truncatingRemainder(dividingBy: 64) == 0,
               left > 0, left <= 8, end + 4 * period <= limit else { return endAccent() }
 
-        let kind = accent?.kind ?? Accent.allCases[nextAccent]
+        let kind = accent?.kind ?? accents[0]
+        // Let go a little early, since a late tick would swallow the kick on the boundary.
+        if accent?.kind == .stutter, left * period <= Self.lead * 1.5 { return endAccent() }
         let depth = kind.depth(left: left) * dj.accentStrength
         if accent == nil {
             let state = dj.deck(deck)
             // Avoid joining halfway through a sweep after a long transition.
             guard left <= kind.beats, left > kind.beats - 0.5,
-                  state.effects.isEmpty, state.filter == 0 else { return }
+                  state.effects.isEmpty, state.filter == 0, state.slipPad == nil else { return }
             accent = (deck, kind, state.effectAmount, depth)
-            nextAccent = (nextAccent + 1) % Accent.allCases.count
-            if kind == .reverse {
-                dj.perform(.slipReverse(deck, beats: left))
+            accents.removeFirst()
+            if accents.isEmpty { accents = Accent.round(after: kind) }
+            switch kind {
+            case .reverse: dj.perform(.slipReverse(deck, beats: left))
+            case .brake: dj.perform(.brakeEcho(deck))
+            case .stutter: dj.perform(.setSlipPad(deck, .stutter))
+            default: break
             }
             if let effect = kind.effect {
                 dj.perform(.setEffectAmount(deck, depth))
@@ -440,6 +469,8 @@ public final class AutoMixer {
             }
         } else if accent.kind == .filter, state.filter == accent.depth {
             dj.perform(.setFilter(accent.deck, 0))
+        } else if accent.kind == .stutter, state.slipPad == .stutter {
+            dj.perform(.setSlipPad(accent.deck, nil))
         }
     }
 
