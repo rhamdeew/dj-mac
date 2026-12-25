@@ -31,6 +31,9 @@ public struct Track: Identifiable, Sendable, Equatable {
     /// True once detection has run, even if it found nothing.
     public internal(set) var isAnalyzed: Bool
 
+    /// Marked by the user. False only means that nobody marked it.
+    public internal(set) var isExplicit = false
+
     public static let hotCueSlots = 4
 
     let searchKey: String

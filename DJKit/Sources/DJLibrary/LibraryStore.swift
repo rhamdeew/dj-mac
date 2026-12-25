@@ -36,7 +36,8 @@ final class LibraryStore {
                 bpm_source TEXT,
                 analyzed INTEGER NOT NULL DEFAULT 0,
                 first_beat REAL,
-                musical_key INTEGER, energy INTEGER, genre TEXT
+                musical_key INTEGER, energy INTEGER, genre TEXT,
+                explicit INTEGER NOT NULL DEFAULT 0
             )
             """)
         try run("""
@@ -58,6 +59,7 @@ final class LibraryStore {
         // Libraries from before beat grids: add the column and analyze every track again.
         var columns: Set<String> = []
         try run("SELECT name FROM pragma_table_info('tracks')") { columns.insert(String(cString: sqlite3_column_text($0, 0))) }
+        if !columns.contains("explicit") { try run("ALTER TABLE tracks ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0") }
         if !columns.contains("energy") || !columns.contains("genre") {
             try transaction {
                 if !columns.contains("energy") { try run("ALTER TABLE tracks ADD COLUMN energy INTEGER") }
@@ -118,7 +120,7 @@ final class LibraryStore {
             cues[sqlite3_column_int64(row, 0), default: [:]][Int(sqlite3_column_int64(row, 1))] = sqlite3_column_double(row, 2)
         }
         var tracks: [Track] = []
-        try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key, energy, genre FROM tracks") { row in
+        try run("SELECT id, path, title, artist, album, duration, bpm, bpm_source, analyzed, first_beat, musical_key, energy, genre, explicit FROM tracks") { row in
             func text(_ column: Int32) -> String { sqlite3_column_text(row, column).map { String(cString: $0) } ?? "" }
             var track = Track(
                 id: sqlite3_column_int64(row, 0), url: URL(filePath: text(1)),
@@ -132,6 +134,7 @@ final class LibraryStore {
             }
             if sqlite3_column_type(row, 11) != SQLITE_NULL { track.energy = Int(sqlite3_column_int(row, 11)) }
             track.genre = text(12)
+            track.isExplicit = sqlite3_column_int(row, 13) != 0
             track.hotCues = cues[track.id] ?? [:]
             tracks.append(track)
         }
@@ -162,6 +165,12 @@ final class LibraryStore {
                 try run("UPDATE tracks SET bpm = ?, bpm_source = ?, analyzed = ?, first_beat = ?, musical_key = ?, energy = ?, genre = ? WHERE id = ?",
                         Self.analysisValues(track) + [.int(track.id)])
             }
+        }
+    }
+
+    func setExplicit(_ isExplicit: Bool, for ids: Set<Track.ID>) throws {
+        try transaction {
+            for id in ids { try run("UPDATE tracks SET explicit = ? WHERE id = ?", [.int(isExplicit ? 1 : 0), .int(id)]) }
         }
     }
 

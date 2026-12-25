@@ -1,5 +1,7 @@
 import AVFoundation
 import Foundation
+import DJRemote
+import DJLink
 import SQLite3
 import Testing
 @testable import DJAudio
@@ -484,6 +486,41 @@ struct LibraryTests {
         let saved = try #require(try Library(path: path).track(id))
         #expect(saved.energy == 8 && saved.genre == "House")
         #expect(saved.key == track.key && saved.firstBeat == 0.3 && saved.bpm == 124)
+    }
+
+    @Test func explicitMarksSurviveAnalysisAndRelaunch() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "explicit.sqlite").path
+        do { // a library from before the mark
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            sqlite3_open(path, &db)
+            #expect(sqlite3_exec(db, """
+                CREATE TABLE tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+                    artist TEXT NOT NULL, album TEXT NOT NULL, duration REAL NOT NULL, bpm REAL, bpm_source TEXT,
+                    analyzed INTEGER NOT NULL DEFAULT 0, first_beat REAL, musical_key INTEGER, energy INTEGER, genre TEXT);
+                INSERT INTO tracks (path, title, artist, album, duration, bpm, analyzed) VALUES
+                    ('/a', 'A', '', '', 60, 120, 1), ('/b', 'B', '', '', 60, 120, 1);
+                """, nil, nil, nil) == SQLITE_OK)
+        }
+        let library = try Library(path: path)
+        #expect(library.tracks.map(\.isExplicit) == [false, false] && library.tracks.allSatisfy(\.isAnalyzed))
+        library.setExplicit(true, for: [1])
+        library.setBPM(124, for: 1)
+        #expect(library.error == nil)
+        let reopened = try Library(path: path)
+        #expect(reopened.track(1)?.isExplicit == true && reopened.track(1)?.bpm == 124 && reopened.track(2)?.isExplicit == false)
+
+        let server = AgentServer(dj: DJController(engine: try MixEngine(offline: true), library: reopened))
+        var args = AgentRequest.Arguments()
+        let all = await server.handle(AgentRequest(tool: "search_library", arguments: args))
+        #expect(all.text.contains(#""total":2"#) && all.text.contains(#""explicit":true"#))
+        args.exclude_explicit = true
+        let clean = await server.handle(AgentRequest(tool: "search_library", arguments: args))
+        #expect(clean.text.contains(#""total":1"#) && clean.text.contains(#""title":"B""#) && !clean.text.contains("explicit"))
+        reopened.setExplicit(false, for: [1])
+        #expect(try Library(path: path).track(1)?.isExplicit == false)
     }
 
     @Test(arguments: [85.0, 93.5, 100, 124, 128, 140]) func detectsBPM(bpm: Double) throws {

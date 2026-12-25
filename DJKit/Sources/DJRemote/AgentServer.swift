@@ -106,8 +106,11 @@ public final class AgentServer {
 
         let key: String?, camelot: String?, genre: String?
         let energy: Int?
+        /// Present if the user marked the track as explicit.
+        let explicit: Bool?
 
         init(_ track: Track) {
+            explicit = track.isExplicit ? true : nil
             energy = track.energy
             genre = track.genre.isEmpty ? nil : track.genre
             key = track.key?.name
@@ -210,6 +213,7 @@ public final class AgentServer {
             throw Failure(errorDescription: "Energy must be an ordered range from 1 to 10.")
         }
         let found = dj.library.search(arguments.query ?? "").filter {
+            if arguments.exclude_explicit == true, $0.isExplicit { return false }
             if arguments.min_energy != nil || arguments.max_energy != nil {
                 guard let energy = $0.energy, (low...high).contains(energy) else { return false }
             }

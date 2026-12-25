@@ -125,6 +125,7 @@ The agent's tools are `get_state`, `search_library`, `get_track`, `check_transit
 - **All tracks** opens smart playlists by 10 BPM range, Camelot code, genre tag or energy score. Search narrows the current group.
 - **Energy** is a 1–10 estimate based on rhythmic attacks, sustained level and tempo. Use `min_energy` and `max_energy` in MCP library searches. Tracks without scores are skipped when either filter is set.
 - A **green check** marks tracks the audience has heard for about 10 seconds since DJ Mac was opened, or that the agent mixed in. Agents avoid repeating them. Right-click and choose **Mark as Not Played** to clear it. Quitting clears all marks.
+- Mark songs as **explicit** yourself: select one or more, right-click and choose **Mark as Explicit**. They get an **E** badge. Ask the agent for a set without explicit content and it leaves them out. It can't detect explicit lyrics in unmarked tracks.
 - Existing libraries are analyzed in the background on first launch after upgrading. Legacy Cyrillic titles are corrected when the filename confirms the decoded text. Music files stay unchanged.
 - Enable **Stems**, select tracks and right-click **Prepare Stems**. The batch works through the selection one track at a time. Cancel stops unfinished work. Hover over the failure count for details.
 - The **clock** opens the last 30 agent sets in this library. Replay uses saved track order, styles and timing with the current beat grids and settings. It requires idle decks and every source file. To hear an exact performance again, use REC while mixing.

@@ -166,6 +166,13 @@ public final class Library {
         }
     }
 
+    public func setExplicit(_ isExplicit: Bool, for ids: Set<Track.ID>) {
+        attempt {
+            try store.setExplicit(isExplicit, for: ids)
+            for index in ids.compactMap({ indexByID[$0] }) { tracks[index].isExplicit = isExplicit }
+        }
+    }
+
     /// Runs detection again, replacing tagged and manual values.
     public func redetectBPM(_ ids: Set<Track.ID>) {
         // Invalidate both running jobs and results still waiting in the save batch.
@@ -266,9 +273,11 @@ public final class Library {
             try store.updateAnalysis(changed)
             for track in changed {
                 guard let index = indexByID[track.id] else { continue }
-                let hotCues = tracks[index].hotCues // may have changed while results were waiting
+                // These may have changed while results were waiting.
+                let hotCues = tracks[index].hotCues, isExplicit = tracks[index].isExplicit
                 tracks[index] = track
                 tracks[index].hotCues = hotCues
+                tracks[index].isExplicit = isExplicit
             }
         }
     }

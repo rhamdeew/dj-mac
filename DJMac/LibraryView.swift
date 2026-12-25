@@ -197,6 +197,12 @@ struct LibraryView: View {
                             .background($0.color, in: RoundedRectangle(cornerRadius: 3))
                     }
                     Text(track.title).foregroundStyle(played.contains(track.id) ? .secondary : .primary)
+                    if track.isExplicit {
+                        Text("E").font(.system(size: 9, weight: .bold)).foregroundStyle(.black)
+                            .frame(width: 13, height: 13)
+                            .background(.secondary, in: RoundedRectangle(cornerRadius: 3))
+                            .help("Explicit").accessibilityLabel("Explicit")
+                    }
                     if played.contains(track.id) {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(.green)
                             .help("Played since DJ Mac was opened").accessibilityLabel("Played")
@@ -261,10 +267,16 @@ struct LibraryView: View {
             }
         }
         if !tracks.isEmpty {
+            if tracks.contains(where: { !$0.isExplicit }) {
+                Button("Mark as Explicit") { library.setExplicit(true, for: ids) }
+            }
+            if tracks.contains(where: \.isExplicit) {
+                Button("Mark as Not Explicit") { library.setExplicit(false, for: ids) }
+            }
             if !ids.isDisjoint(with: dj.playedTracks) {
                 Button("Mark as Not Played") { dj.forgetPlayed(ids) }
-                Divider()
             }
+            Divider()
             if dj.stemsEnabled {
                 Button(tracks.count == 1 ? "Prepare Stems" : "Prepare Stems for \(tracks.count) Tracks") { dj.prepareBatch(ids) }
                     .disabled(dj.batchTrack != nil)

@@ -30,6 +30,9 @@ You choose the tracks and plan the transitions. The app performs them on the bea
   Missing keys are uncertain. For distant known keys keep the overlap short: 16 beats.
 - Move the tempo in one direction over several tracks rather than back and forth.
 - Do not repeat anything in `played_track_ids` unless asked.
+- If the user wants no explicit content, pass `exclude_explicit` in every search of the set, and never queue a track with
+  `explicit: true`. Only tracks the user marked have it. Do not call the others clean. If you know that an unmarked one has
+  explicit lyrics, leave it out and suggest marking it.
 - For tempo jumps of 8–25%, use `tempo_ride`. Avoid larger ones: reorder the set or leave a track out. Use `echo` only if there is no other way.
 
 ## How long to play each track
